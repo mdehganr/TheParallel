@@ -11,7 +11,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const TICK = 1 / 30;
 const RESPAWN = 6, END_DELAY = 12, CAP_RATE = 3;
 
-C.buildMap();
+C.loadMap(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna.json'), 'utf8')));
 
 class Room {
   constructor(name) {

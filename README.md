@@ -1,6 +1,6 @@
 # The Parallel
 
-A team strategy game with a GTA 2 look and feel, set in a stylized Kelowna.
+A team strategy game with a GTA 2 look and feel, set on a real map of Kelowna built from OpenStreetMap data.
 Four rival companies start in the dark. Explore together, then capture each other's headquarters.
 
 ## Run it
@@ -16,7 +16,7 @@ Works on desktop (WASD / arrows, Space, 1-2-3 pings, Enter chat) and iPad (on-sc
 ## How it plays
 
 - **Fog of war**: the whole city is black. Your team shares one explored map. Areas nobody on your team can currently see are dimmed, and enemies there are hidden.
-- **Companies**: Orchard Corp (Downtown), Lakeview Capital (South Pandosy), Summit Energy (Glenmore), Bridgeway Logistics (Westside). Up to 6 players each.
+- **Companies**: Orchard Corp (Downtown), Lakeview Capital (South Pandosy), Summit Energy (North End), Hwy 97 Logistics (Orchard Park). Up to 6 players each.
 - **Roles**: Driver (armoured, ramming hits 2x), Scout (fast, huge sight radius), Hacker (captures HQs 3x faster), Medic (heals nearby teammates).
 - **Capture**: sit inside an enemy HQ ring. Capture speed is attackers' weight minus defenders' weight. Hackers count 3x.
 - **Absorption**: when a company loses its last HQ, its players are absorbed into the captor and share its map.
@@ -35,3 +35,12 @@ Needs a host that supports long-lived WebSockets (not static hosting).
 - **Render**: New > Blueprint > pick this repo (`render.yaml` is included). Free plan sleeps when idle.
 - **Anywhere else**: `Dockerfile` included; the server reads `PORT`.
 Then share `https://<your-url>/?room=<team-room-name>`.
+
+## Map data
+
+`shared/kelowna.json` is generated from OpenStreetMap by `tools/build-map.js` (about 15 m per tile, 360x360 tiles
+covering the lake shore, downtown, Pandosy, North End, Knox Mountain's slopes, Mission Creek and Orchard Park).
+To rebuild: `node tools/build-map.js <folder with kelowna_*.geojson>`.
+Westside and the lake bridge are not in the current extract (they lie outside the city boundary), so the bridge stops at the water.
+
+Map data (c) OpenStreetMap contributors, ODbL. https://www.openstreetmap.org/copyright

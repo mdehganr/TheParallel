@@ -1,15 +1,15 @@
 // Shared between server (Node) and client (browser): constants, deterministic Kelowna map, car physics.
 (function (root) {
   'use strict';
-  const TILE = 32, W = 240, H = 240;
+  const TILE = 32, W = 360, H = 360;
   const T = { ROAD: 0, WALK: 1, BLDG: 2, WATER: 3, BRIDGE: 4, GRASS: 5, TREE: 6, PLAZA: 7 };
 
-  // hq = [blockX, blockY]; HQ occupies the 8x8 block starting at tile (10*bx+2, 10*by+2)
+  // hq = [tileX, tileY] of the HQ compound centre; filled in from the map file (loadMap)
   const COMPANIES = [
-    { id: 0, name: 'Orchard Corp', color: '#4caf50', hq: [10, 8], where: 'Downtown' },
-    { id: 1, name: 'Lakeview Capital', color: '#42a5f5', hq: [11, 19], where: 'South Pandosy' },
-    { id: 2, name: 'Summit Energy', color: '#ff9800', hq: [15, 5], where: 'Glenmore' },
-    { id: 3, name: 'Bridgeway Logistics', color: '#ab47bc', hq: [1, 14], where: 'Westside' },
+    { id: 0, name: 'Orchard Corp', color: '#4caf50', hq: [0, 0], where: 'Downtown' },
+    { id: 1, name: 'Lakeview Capital', color: '#42a5f5', hq: [0, 0], where: 'South Pandosy' },
+    { id: 2, name: 'Summit Energy', color: '#ff9800', hq: [0, 0], where: 'North End' },
+    { id: 3, name: 'Hwy 97 Logistics', color: '#ab47bc', hq: [0, 0], where: 'Orchard Park' },
   ];
   const MAX_TEAM = 6;
   const CAPTURE_RADIUS = 230;
@@ -21,17 +21,8 @@
     medic: { name: 'Medic', blurb: 'Heals nearby teammates.', hp: 100, max: 270, accel: 380, brake: 620, turn: 2.6, vision: 340, ram: 1, cap: 1, r: 16, fire: 0.4, len: 36, wid: 20, heal: 11, healRadius: 180 },
   };
 
-  // Rectangles in tile coords. Discovering any tile inside announces it to the team.
-  const LANDMARKS = [
-    { name: 'Kelowna Bridge', x: 30, y: 97, w: 46, h: 7 },
-    { name: 'City Park', x: 77, y: 76, w: 14, h: 18 },
-    { name: 'Knox Mountain', x: 78, y: 8, w: 47, h: 44 },
-    { name: 'Orchard Park Mall', x: 135, y: 112, w: 20, h: 16 },
-    { name: 'Mission Creek Park', x: 150, y: 134, w: 20, h: 16 },
-    { name: 'Pandosy Village', x: 82, y: 150, w: 20, h: 16 },
-    { name: 'Westside', x: 0, y: 70, w: 26, h: 100 },
-    { name: 'Okanagan Lake', x: 40, y: 20, w: 25, h: 60 },
-  ];
+  // Rectangles in tile coords (filled from the map file). Discovering any tile inside announces it to the team.
+  const LANDMARKS = [];
 
   function hash(x, y, s) {
     let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul((s || 0) + 1, 1442695041)) | 0;
@@ -40,95 +31,26 @@
     return (h >>> 0) / 4294967296;
   }
 
-  const westShore = (y) => 28 + 3 * Math.sin(y / 17 + 1);
-  const eastShore = (y) => 74 + 5 * Math.sin(y / 22) + Math.max(0, y - 150) * 0.12;
-  function hwyY(x) {
-    if (x > 76) return 100 - (x - 76) * 0.12;
-    if (x < 28) return 100 + (28 - x) * 0.6;
-    return 100;
-  }
-  function level(x, y) {
-    if (x < 28) return 2;
-    if (x >= 76 && x < 150 && y >= 55 && y < 145) return 1;
-    if (x >= 76 && x < 200 && y >= 30 && y < 190) return 2;
-    return 3;
-  }
-  function keep(lv, i) {
-    const k = (i / 10) | 0;
-    return lv === 1 || (lv === 2 && k % 2 === 0) || (lv === 3 && k % 4 === 0);
-  }
   const inRect = (x, y, r) => x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-  const lm = (n) => LANDMARKS.find((l) => l.name === n);
 
   function hqGeom(c) {
-    const x0 = c.hq[0] * 10 + 2, y0 = c.hq[1] * 10 + 2;
-    return { x0, y0, cx: (x0 + 4) * TILE, cy: (y0 + 4) * TILE };
+    return { x0: c.hq[0] - 4, y0: c.hq[1] - 4, cx: c.hq[0] * TILE, cy: c.hq[1] * TILE };
   }
 
+  // Map comes from shared/kelowna.json, built from OpenStreetMap by tools/build-map.js
   let MAP = null;
+  function loadMap(meta) {
+    if (meta.W !== W || meta.H !== H) throw new Error('map size mismatch');
+    const bin = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(meta.tiles, 'base64')) : Uint8Array.from(atob(meta.tiles), (ch) => ch.charCodeAt(0));
+    MAP = bin;
+    meta.hqs.forEach((h, i) => { COMPANIES[i].hq = h; });
+    LANDMARKS.length = 0;
+    meta.landmarks.forEach((l) => LANDMARKS.push(l));
+    return MAP;
+  }
   function buildMap() {
-    if (MAP) return MAP;
-    const g = new Uint8Array(W * H);
-    const road = new Uint8Array(W * H);
-    const water = new Uint8Array(W * H);
-    const hwy = new Uint8Array(W * H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      water[i] = x >= westShore(y) && x < eastShore(y) ? 1 : 0;
-      hwy[i] = Math.abs(y - hwyY(x)) < 1.7 ? 1 : 0;
-      const lv = level(x, y);
-      const rv = x % 10 < 2 && keep(lv, x), rh = y % 10 < 2 && keep(lv, y);
-      road[i] = rv || rh || hwy[i] ? 1 : 0;
-    }
-    const isRoad = (x, y) => x >= 0 && y >= 0 && x < W && y < H && road[y * W + x] === 1 && !water[y * W + x];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const i = y * W + x;
-      if (water[i]) { g[i] = hwy[i] ? T.BRIDGE : T.WATER; continue; }
-      if (road[i]) { g[i] = T.ROAD; continue; }
-      const near = isRoad(x - 1, y) || isRoad(x + 1, y) || isRoad(x, y - 1) || isRoad(x, y + 1);
-      const lv = level(x, y);
-      const lot = hash((x / 4) | 0, (y / 4) | 0, 7);
-      const lx = x % 4, ly = y % 4;
-      if (near) { g[i] = T.WALK; continue; }
-      if (lv === 1) g[i] = lot < 0.72 && lx < 3 && ly < 3 ? T.BLDG : T.WALK;
-      else if (lv === 2) g[i] = lot < 0.4 && lx < 3 && ly < 3 ? T.BLDG : T.GRASS;
-      else g[i] = lot < 0.07 && lx < 3 && ly < 3 ? T.BLDG : hash(x, y, 3) > 0.93 ? T.TREE : T.GRASS;
-    }
-    const set = (x, y, t) => { if (x >= 0 && y >= 0 && x < W && y < H) g[y * W + x] = t; };
-    // Knox Mountain: forested hill
-    const knox = lm('Knox Mountain');
-    for (let y = knox.y; y < knox.y + knox.h; y++) for (let x = knox.x; x < knox.x + knox.w; x++) {
-      const i = y * W + x;
-      if (g[i] === T.WATER || g[i] === T.BRIDGE || g[i] === T.ROAD) continue;
-      g[i] = hash((x / 3) | 0, (y / 3) | 0, 11) > 0.5 ? T.TREE : T.GRASS;
-    }
-    // City Park
-    const cp = lm('City Park');
-    for (let y = cp.y; y < cp.y + cp.h; y++) for (let x = cp.x; x < cp.x + cp.w; x++) {
-      const i = y * W + x;
-      if (water[i]) continue;
-      g[i] = hash(x, y, 5) > 0.92 ? T.TREE : T.GRASS;
-    }
-    // Mission Creek Park
-    const mc = lm('Mission Creek Park');
-    for (let y = mc.y; y < mc.y + mc.h; y++) for (let x = mc.x; x < mc.x + mc.w; x++) {
-      if (g[y * W + x] === T.ROAD) continue;
-      g[y * W + x] = hash(x, y, 6) > 0.9 ? T.TREE : T.GRASS;
-    }
-    // Orchard Park Mall: car park with one big building
-    const mall = lm('Orchard Park Mall');
-    for (let y = mall.y; y < mall.y + mall.h; y++) for (let x = mall.x; x < mall.x + mall.w; x++) set(x, y, T.PLAZA);
-    for (let y = mall.y + 4; y < mall.y + 11; y++) for (let x = mall.x + 4; x < mall.x + 16; x++) set(x, y, T.BLDG);
-    // Company HQ compounds
-    for (const c of COMPANIES) {
-      const q = hqGeom(c);
-      for (let y = q.y0; y < q.y0 + 8; y++) for (let x = q.x0; x < q.x0 + 8; x++) {
-        const inner = x >= q.x0 + 2 && x < q.x0 + 6 && y >= q.y0 + 2 && y < q.y0 + 6;
-        set(x, y, inner ? T.BLDG : T.PLAZA);
-      }
-    }
-    MAP = g;
-    return g;
+    if (!MAP) throw new Error('map not loaded');
+    return MAP;
   }
 
   const solidType = (t) => t === T.BLDG || t === T.WATER || t === T.TREE;
@@ -180,7 +102,7 @@
     return out;
   }
 
-  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, hash, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits, solidType };
+  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits, solidType };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Common = API;
 })(typeof self !== 'undefined' ? self : this);

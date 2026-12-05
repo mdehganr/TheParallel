@@ -1,5 +1,6 @@
 'use strict';
-(function () {
+(async function () {
+  Common.loadMap(await (await fetch('/shared/kelowna.json')).json());
   const { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS } = Common;
   const $ = (id) => document.getElementById(id);
   const map = Common.buildMap();
@@ -198,19 +199,17 @@
     const t = map[ty * W + tx], S = TILE, h = Common.hash(tx, ty, 1);
     switch (t) {
       case T.ROAD: {
-        c.fillStyle = '#4a4f55'; c.fillRect(px, py, S, S);
-        c.fillStyle = 'rgba(255,255,255,0.03)'; if (h > 0.5) c.fillRect(px + h * 20, py + h * 14, 6, 3);
-        const vert = tx % 10 < 2 && tileAtG(tx, ty - 1) === T.ROAD && tileAtG(tx, ty + 1) === T.ROAD;
-        const horz = ty % 10 < 2 && tileAtG(tx - 1, ty) === T.ROAD && tileAtG(tx + 1, ty) === T.ROAD;
-        const inter = tx % 10 < 2 && ty % 10 < 2;
-        if (!inter) {
-          if (vert && tx % 10 === 0) { c.fillStyle = '#d8c04a'; c.fillRect(px + S - 2, py, 4, S); }
-          else if (horz && ty % 10 === 0) { c.fillStyle = '#d8c04a'; c.fillRect(px, py + S - 2, S, 4); }
-        }
-        if (vert && tx % 10 === 1) { c.fillStyle = '#7b7f84'; c.fillRect(px + S - 3, py, 3, S); }
-        if (vert && tx % 10 === 0) { c.fillStyle = '#7b7f84'; c.fillRect(px, py, 3, S); }
-        if (horz && ty % 10 === 1) { c.fillStyle = '#7b7f84'; c.fillRect(px, py + S - 3, S, 3); }
-        if (horz && ty % 10 === 0) { c.fillStyle = '#7b7f84'; c.fillRect(px, py, S, 3); }
+        c.fillStyle = h > 0.5 ? '#4a4f55' : '#474c52'; c.fillRect(px, py, S, S);
+        if (h > 0.86) { c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(px + h * 18, py + h * 10, 9, 2); }
+        const isR = (x, y) => { const k = tileAtG(x, y); return k === T.ROAD || k === T.BRIDGE; };
+        c.fillStyle = '#7b7f84';
+        if (!isR(tx - 1, ty)) c.fillRect(px, py, 3, S);
+        if (!isR(tx + 1, ty)) c.fillRect(px + S - 3, py, 3, S);
+        if (!isR(tx, ty - 1)) c.fillRect(px, py, S, 3);
+        if (!isR(tx, ty + 1)) c.fillRect(px, py + S - 3, S, 3);
+        // centre line on straight two-wide roads
+        if (isR(tx - 1, ty) && isR(tx + 1, ty) && !isR(tx, ty - 1) && isR(tx, ty + 1) && !isR(tx, ty + 2)) { c.fillStyle = '#d8c04a'; c.fillRect(px, py + S - 2, S, 4); }
+        if (isR(tx, ty - 1) && isR(tx, ty + 1) && !isR(tx - 1, ty) && isR(tx + 1, ty) && !isR(tx + 2, ty)) { c.fillStyle = '#d8c04a'; c.fillRect(px + S - 2, py, 4, S); }
         break;
       }
       case T.WALK: c.fillStyle = '#9c9684'; c.fillRect(px, py, S, S); c.strokeStyle = 'rgba(0,0,0,0.12)'; c.strokeRect(px + 0.5, py + 0.5, S - 1, S - 1); break;
