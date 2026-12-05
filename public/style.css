@@ -1,0 +1,42 @@
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Trebuchet MS",Verdana,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas#game{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hidden{display:none!important}
+#hud{position:fixed;left:12px;top:12px;width:250px;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000;font-weight:bold;font-size:14px}
+#me{font-size:16px;margin-bottom:4px}
+.bar{height:12px;background:#111;border:2px solid #000;border-radius:2px;overflow:hidden}
+.bar>div{height:100%;width:100%;background:linear-gradient(#7cff7c,#1f9d1f)}
+.bar.big{height:16px;width:260px}
+#capBar{background:linear-gradient(#ffd54f,#e65100)!important;width:0}
+#roster{margin-top:6px;font-size:12px;line-height:1.5}
+#roster .r{display:flex;gap:6px;align-items:center}
+#roster .dot{width:10px;height:10px;border-radius:50%;border:1px solid #000}
+#feed{margin-top:8px;font-size:12px;line-height:1.35}
+#feed div{margin-bottom:2px;opacity:.95}
+#feed .good{color:#9dff9d}#feed .bad{color:#ff8a80}#feed .big{color:#ffe082;font-size:13px}#feed .discover{color:#80d8ff}#feed .chat{color:#fff}#feed .team{color:#ccc}
+#hqs{position:fixed;right:12px;top:12px;text-align:right;font-size:13px;font-weight:bold;text-shadow:1px 1px 0 #000,-1px -1px 0 #000}
+#hqs div{margin-bottom:2px}
+#capture{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);text-align:center;font-weight:bold;text-shadow:1px 1px 0 #000}
+#banner{position:fixed;left:0;right:0;top:35%;text-align:center;font-size:44px;font-weight:900;letter-spacing:2px;text-shadow:3px 3px 0 #000;pointer-events:none}
+#mini{position:fixed;right:12px;bottom:12px;border:3px solid #000;background:#000;width:190px;height:190px;border-radius:3px;box-shadow:0 0 0 2px #888}
+#help{position:fixed;left:12px;bottom:10px;font-size:11px;opacity:.7;text-shadow:1px 1px 0 #000}
+#chat{position:fixed;left:12px;bottom:34px;width:300px;padding:6px;background:rgba(0,0,0,.75);color:#fff;border:1px solid #888;font-size:14px}
+#touch{position:fixed;inset:0;pointer-events:none}
+#stick{position:absolute;left:30px;bottom:50px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.35);pointer-events:auto}
+#nub{position:absolute;left:50px;top:50px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.45)}
+#touch button{position:absolute;pointer-events:auto;border-radius:50%;width:86px;height:86px;border:3px solid rgba(255,255,255,.6);background:rgba(200,30,30,.55);color:#fff;font-weight:bold;font-size:15px}
+#bFire{right:230px;bottom:60px}#bPing{right:230px;bottom:160px;background:rgba(30,120,200,.55)!important;width:70px!important;height:70px!important}
+#lobby{position:fixed;inset:0;overflow:auto;padding:24px;background:radial-gradient(circle at 50% 20%,#222 0,#050505 70%);text-align:center}
+#lobby h1{font-size:54px;margin:10px 0 0;letter-spacing:8px;color:#ffd54f;text-shadow:4px 4px 0 #b71c1c}
+.tag{color:#bbb;margin-top:6px}
+.row{display:flex;gap:14px;justify-content:center;margin:16px 0;flex-wrap:wrap}
+label{font-size:13px;color:#ccc}
+input{padding:8px;margin-left:6px;background:#111;color:#fff;border:1px solid #666;font-size:15px;width:150px}
+h3{margin:18px 0 8px;color:#ffd54f;font-size:14px;letter-spacing:2px;text-transform:uppercase}
+#cos,#roles{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.card{width:190px;padding:10px;border:2px solid #444;border-radius:4px;background:#111;cursor:pointer;text-align:left;font-size:12px;color:#bbb}
+.card b{display:block;font-size:15px;margin-bottom:2px}
+.card.sel{border-color:#fff;background:#222;color:#fff}
+.card.off{opacity:.35;pointer-events:none}
+#go{margin-top:22px;padding:14px 44px;font-size:20px;font-weight:bold;letter-spacing:3px;background:#d32f2f;color:#fff;border:3px solid #fff;border-radius:4px;cursor:pointer}
+#err{color:#ff8a80;margin-top:10px;min-height:20px}

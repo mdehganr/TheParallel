@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>The Parallel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="me"><span id="meCo"></span> <span id="meRole"></span></div>
+  <div class="bar"><div id="hpBar"></div></div>
+  <div id="roster"></div>
+  <div id="feed"></div>
+</div>
+<div id="hqs" class="hidden"></div>
+<div id="capture" class="hidden"><div id="capLabel"></div><div class="bar big"><div id="capBar"></div></div></div>
+<div id="banner" class="hidden"></div>
+<canvas id="mini" class="hidden" width="190" height="190"></canvas>
+<div id="help" class="hidden">WASD / arrows drive &middot; SPACE fire &middot; 1 2 3 ping (go / attack / help) &middot; ENTER team chat</div>
+<input id="chat" class="hidden" maxlength="80" placeholder="Team chat…">
+<div id="touch" class="hidden">
+  <div id="stick"><div id="nub"></div></div>
+  <button id="bFire">FIRE</button>
+  <button id="bPing">PING</button>
+</div>
+
+<div id="lobby">
+  <h1>THE PARALLEL</h1>
+  <p class="tag">Four companies. One city. Everything is dark.<br>Explore as a team. Capture their HQs before they capture yours.</p>
+  <div class="row"><label>Callsign <input id="name" maxlength="14" value=""></label>
+  <label>Room <input id="room" maxlength="20" value="main"></label></div>
+  <h3>Pick your company</h3>
+  <div id="cos"></div>
+  <h3>Pick your role</h3>
+  <div id="roles"></div>
+  <button id="go">DEPLOY</button>
+  <div id="err"></div>
+</div>
+<script src="/shared/common.js"></script>
+<script src="client.js"></script>
+</body>
+</html>

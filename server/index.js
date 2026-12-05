@@ -1,0 +1,310 @@
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+const C = require('../shared/common.js');
+
+const PORT = process.env.PORT || 3000;
+const ROOT = path.join(__dirname, '..');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json' };
+const TICK = 1 / 30;
+const RESPAWN = 6, END_DELAY = 12, CAP_RATE = 3;
+
+C.buildMap();
+
+class Room {
+  constructor(name) {
+    this.name = name;
+    this.players = new Map();
+    this.nextId = 1;
+    this.snapT = 0;
+    this.pairCd = new Map();
+    this.reset();
+  }
+
+  reset() {
+    this.hqs = C.COMPANIES.map((c) => { const g = C.hqGeom(c); return { i: c.id, owner: c.id, prog: 0, by: -1, x: g.cx, y: g.cy }; });
+    this.teams = C.COMPANIES.map(() => ({ explored: new Uint8Array(C.W * C.H), found: new Set(), fresh: [] }));
+    this.bullets = [];
+    this.ended = null;
+    this.endTimer = 0;
+    for (const p of this.players.values()) { p.co = p.baseCo; this.spawn(p, true); this.sendFull(p); }
+  }
+
+  teamCount(co) { let n = 0; for (const p of this.players.values()) if (p.co === co) n++; return n; }
+  ownsHq(co) { return this.hqs.some((h) => h.owner === co); }
+
+  lobby() {
+    return C.COMPANIES.map((c) => ({ id: c.id, count: this.teamCount(c.id), hqs: this.hqs.filter((h) => h.owner === c.id).length }));
+  }
+
+  send(p, m) { if (p.ws.readyState === 1) p.ws.send(JSON.stringify(m)); }
+  toTeam(co, m) { for (const p of this.players.values()) if (p.co === co) this.send(p, m); }
+  toAll(m) { for (const p of this.players.values()) this.send(p, m); }
+  feed(co, text, kind) { const m = { t: 'ev', m: text, k: kind || 'info' }; if (co === null) this.toAll(m); else this.toTeam(co, m); }
+
+  sendFull(p) {
+    this.send(p, { t: 'full', b: Buffer.from(C.packBits(this.teams[p.co].explored)).toString('base64') });
+  }
+
+  spawn(p, silent) {
+    const mine = this.hqs.filter((h) => h.owner === p.co);
+    const h = mine[Math.floor(Math.random() * mine.length)] || this.hqs[0];
+    const ang = Math.random() * Math.PI * 2;
+    const R = C.ROLES[p.role];
+    p.x = h.x + Math.cos(ang) * 112; p.y = h.y + Math.sin(ang) * 112; p.a = ang; p.v = 0;
+    p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false;
+    this.send(p, { t: 'spawn', x: p.x, y: p.y, a: p.a, co: p.co });
+  }
+
+  add(ws, msg) {
+    const co = msg.co | 0;
+    if (!C.COMPANIES[co] || !C.ROLES[msg.role]) return { err: 'Bad company or role.' };
+    if (!this.ownsHq(co)) return { err: 'That company has been captured. Pick another.' };
+    if (this.teamCount(co) >= C.MAX_TEAM) return { err: 'That team is full.' };
+    const p = { id: this.nextId++, ws, name: String(msg.name || 'Player').replace(/[^\w \-.]/g, '').slice(0, 14) || 'Player', co, baseCo: co, role: msg.role, respawn: 0 };
+    this.players.set(p.id, p);
+    this.send(p, { t: 'hi', id: p.id, co: p.co, role: p.role, room: this.name, W: C.W, H: C.H });
+    this.spawn(p);
+    this.sendFull(p);
+    this.feed(p.co, `${p.name} joined as ${C.ROLES[p.role].name}`, 'team');
+    return {};
+  }
+
+  remove(p) {
+    this.players.delete(p.id);
+    this.feed(p.co, `${p.name} left`, 'team');
+  }
+
+  visibleTo(co, x, y) {
+    for (const q of this.players.values()) {
+      if (q.co !== co || !q.alive) continue;
+      const v = C.ROLES[q.role].vision;
+      const dx = q.x - x, dy = q.y - y;
+      if (dx * dx + dy * dy < v * v) return true;
+    }
+    return false;
+  }
+
+  kill(victim, killerName, killerCo) {
+    victim.alive = false; victim.respawn = RESPAWN; victim.fire = false;
+    const cn = (c) => C.COMPANIES[c].name;
+    this.feed(killerCo, `${killerName} destroyed ${victim.name} (${cn(victim.co)})`, 'good');
+    this.feed(victim.co, `${victim.name} was destroyed by ${killerName} (${cn(killerCo)})`, 'bad');
+    this.send(victim, { t: 'dead' });
+  }
+
+  tick(dt) {
+    const players = [...this.players.values()];
+    if (this.ended) {
+      this.endTimer -= dt;
+      if (this.endTimer <= 0) { this.reset(); this.toAll({ t: 'newround' }); }
+    }
+
+    // firing & bullets
+    for (const p of players) {
+      if (!p.alive) { p.respawn -= dt; if (p.respawn <= 0 && !this.ended) this.spawn(p); continue; }
+      p.cd -= dt;
+      if (p.fire && p.cd <= 0 && !this.ended) {
+        const R = C.ROLES[p.role];
+        p.cd = R.fire;
+        const sp = 720;
+        this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 0.9 });
+      }
+    }
+    this.bullets = this.bullets.filter((b) => {
+      b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+      if (b.life <= 0 || C.hitsSolid(b.x, b.y, 2)) return false;
+      for (const p of players) {
+        if (!p.alive || p.co === b.co) continue;
+        const dx = p.x - b.x, dy = p.y - b.y, r = C.ROLES[p.role].r + 3;
+        if (dx * dx + dy * dy < r * r) {
+          p.hp -= 10;
+          if (p.hp <= 0) this.kill(p, b.name, b.co);
+          return false;
+        }
+      }
+      return true;
+    });
+
+    // ramming
+    for (const cd of this.pairCd.keys()) { const v = this.pairCd.get(cd) - dt; if (v <= 0) this.pairCd.delete(cd); else this.pairCd.set(cd, v); }
+    for (let i = 0; i < players.length; i++) for (let j = i + 1; j < players.length; j++) {
+      const a = players[i], b = players[j];
+      if (!a.alive || !b.alive || a.co === b.co) continue;
+      const Ra = C.ROLES[a.role], Rb = C.ROLES[b.role];
+      const dx = a.x - b.x, dy = a.y - b.y, rr = Ra.r + Rb.r;
+      if (dx * dx + dy * dy > rr * rr) continue;
+      const key = a.id + ':' + b.id;
+      if (this.pairCd.has(key)) continue;
+      const rvx = Math.cos(a.a) * a.v - Math.cos(b.a) * b.v, rvy = Math.sin(a.a) * a.v - Math.sin(b.a) * b.v;
+      const rel = Math.hypot(rvx, rvy);
+      if (rel < 130) continue;
+      this.pairCd.set(key, 0.7);
+      const base = (rel - 100) * 0.13;
+      a.hp -= base * Rb.ram; b.hp -= base * Ra.ram;
+      if (b.hp <= 0) this.kill(b, a.name, a.co);
+      if (a.hp <= 0) this.kill(a, b.name, b.co);
+    }
+
+    // medics
+    for (const m of players) {
+      if (!m.alive || !C.ROLES[m.role].heal) continue;
+      const R = C.ROLES[m.role];
+      for (const p of players) {
+        if (!p.alive || p.co !== m.co || p === m) continue;
+        const dx = p.x - m.x, dy = p.y - m.y;
+        if (dx * dx + dy * dy < R.healRadius * R.healRadius) p.hp = Math.min(C.ROLES[p.role].hp, p.hp + R.heal * dt);
+      }
+    }
+
+    // headquarters capture
+    if (!this.ended) for (const h of this.hqs) {
+      let def = 0; const att = {};
+      for (const p of players) {
+        if (!p.alive) continue;
+        const dx = p.x - h.x, dy = p.y - h.y;
+        if (dx * dx + dy * dy > C.CAPTURE_RADIUS * C.CAPTURE_RADIUS) continue;
+        const w = C.ROLES[p.role].cap;
+        if (p.co === h.owner) def += w; else att[p.co] = (att[p.co] || 0) + w;
+      }
+      let best = -1, bw = 0;
+      for (const k in att) if (att[k] > bw) { bw = att[k]; best = +k; }
+      if (best >= 0 && bw > def) {
+        if (h.by !== best) { h.by = best; h.prog = 0; this.feed(h.owner, `${C.COMPANIES[best].name} is attacking ${C.COMPANIES[h.owner].name} HQ!`, 'bad'); this.feed(best, `Capturing ${C.COMPANIES[h.owner].name} HQ - hold position!`, 'good'); }
+        h.prog += (bw - def) * CAP_RATE * dt;
+        if (h.prog >= 100) this.capture(h, best);
+      } else h.prog = Math.max(0, h.prog - 6 * dt);
+    }
+
+    // exploration
+    for (const p of players) {
+      if (!p.alive) continue;
+      const t = this.teams[p.co];
+      const rad = C.ROLES[p.role].vision / C.TILE;
+      const cx = p.x / C.TILE, cy = p.y / C.TILE;
+      for (let y = Math.max(0, Math.floor(cy - rad)); y <= Math.min(C.H - 1, Math.ceil(cy + rad)); y++) {
+        for (let x = Math.max(0, Math.floor(cx - rad)); x <= Math.min(C.W - 1, Math.ceil(cx + rad)); x++) {
+          const dx = x + 0.5 - cx, dy = y + 0.5 - cy, i = y * C.W + x;
+          if (dx * dx + dy * dy <= rad * rad && !t.explored[i]) { t.explored[i] = 1; t.fresh.push(i); }
+        }
+      }
+    }
+    C.COMPANIES.forEach((c, co) => {
+      const t = this.teams[co];
+      if (!t.fresh.length) return;
+      for (const lm of C.LANDMARKS) {
+        if (t.found.has(lm.name)) continue;
+        if (t.fresh.some((i) => C.inRect(i % C.W, (i / C.W) | 0, lm))) {
+          t.found.add(lm.name);
+          this.feed(co, `Discovered: ${lm.name}`, 'discover');
+        }
+      }
+    });
+
+    this.snapT -= dt;
+    if (this.snapT <= 0) { this.snapT = 0.05; this.snapshot(); }
+  }
+
+  capture(h, co) {
+    const old = h.owner;
+    h.owner = co; h.prog = 0; h.by = -1;
+    const cn = C.COMPANIES;
+    this.feed(null, `${cn[co].name} captured ${cn[old].name}'s headquarters!`, 'big');
+    if (!this.ownsHq(old)) {
+      this.feed(null, `${cn[old].name} has been absorbed by ${cn[co].name}`, 'big');
+      const dst = this.teams[co].explored, src = this.teams[old].explored;
+      for (let i = 0; i < dst.length; i++) if (src[i] && !dst[i]) dst[i] = 1;
+      for (const p of this.players.values()) if (p.co === old) { p.co = co; this.send(p, { t: 'hi', id: p.id, co: p.co, role: p.role, room: this.name, W: C.W, H: C.H }); }
+      for (const p of this.players.values()) if (p.co === co) this.sendFull(p);
+      this.teams[old].fresh = [];
+    }
+    if (this.hqs.every((x) => x.owner === co)) {
+      this.ended = { winner: co }; this.endTimer = END_DELAY;
+      this.toAll({ t: 'end', winner: co, in: END_DELAY });
+    }
+  }
+
+  snapshot() {
+    const players = [...this.players.values()];
+    for (const p of players) {
+      const t = this.teams[p.co];
+      const ps = [];
+      for (const q of players) {
+        if (q.co === p.co || (q.alive && this.visibleTo(p.co, q.x, q.y))) {
+          ps.push([q.id, Math.round(q.x), Math.round(q.y), +q.a.toFixed(2), Math.round(q.hp), q.co, q.role, q.name, q.alive ? 1 : 0, Math.round(q.v)]);
+        }
+      }
+      const bs = [];
+      for (const b of this.bullets) if (b.co === p.co || this.visibleTo(p.co, b.x, b.y)) bs.push([Math.round(b.x), Math.round(b.y), Math.round(b.vx), Math.round(b.vy), b.co]);
+      const hqs = [];
+      for (const h of this.hqs) {
+        const known = h.owner === p.co || t.explored[Math.floor(h.y / C.TILE) * C.W + Math.floor(h.x / C.TILE)];
+        if (known) hqs.push([h.i, h.owner, Math.round(h.prog), h.by]);
+      }
+      this.send(p, { t: 's', p: ps, b: bs, h: hqs, e: t.fresh, rs: p.alive ? 0 : Math.ceil(p.respawn) });
+    }
+    for (const t of this.teams) t.fresh = [];
+  }
+}
+
+const rooms = new Map();
+const cleanRoom = (s) => String(s || 'main').toLowerCase().replace(/[^a-z0-9\-]/g, '').slice(0, 20) || 'main';
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/api/lobby') {
+    const r = rooms.get(cleanRoom(url.searchParams.get('room')));
+    const lob = r ? r.lobby() : C.COMPANIES.map((c) => ({ id: c.id, count: 0, hqs: 1 }));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ companies: lob, max: C.MAX_TEAM }));
+  }
+  let rel = url.pathname === '/' ? '/index.html' : url.pathname;
+  let file = rel.startsWith('/shared/') ? path.join(ROOT, rel) : path.join(ROOT, 'public', rel);
+  if (!file.startsWith(ROOT) || rel.includes('..')) { res.writeHead(403); return res.end(); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+});
+
+const wss = new WebSocketServer({ server });
+wss.on('connection', (ws) => {
+  let room = null, me = null;
+  ws.on('message', (raw) => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === 'join' && !me) {
+      const name = cleanRoom(m.room);
+      let r = rooms.get(name); if (!r) { r = new Room(name); rooms.set(name, r); }
+      const out = r.add(ws, m);
+      if (out.err) { ws.send(JSON.stringify({ t: 'err', m: out.err })); return; }
+      room = r; me = [...r.players.values()].find((p) => p.ws === ws);
+      return;
+    }
+    if (!me) return;
+    if (m.t === 'st') {
+      if (!me.alive || !Number.isFinite(m.x) || !Number.isFinite(m.y)) return;
+      me.x = Math.max(0, Math.min(C.W * C.TILE, m.x)); me.y = Math.max(0, Math.min(C.H * C.TILE, m.y));
+      me.a = +m.a || 0; me.v = Math.max(-400, Math.min(400, +m.v || 0)); me.fire = !!m.f;
+    } else if (m.t === 'ping') {
+      const k = [0, 1, 2].includes(m.k) ? m.k : 0;
+      room.toTeam(me.co, { t: 'ping', x: +m.x || 0, y: +m.y || 0, k, n: me.name });
+    } else if (m.t === 'chat') {
+      const text = String(m.m || '').slice(0, 80);
+      if (text) room.toTeam(me.co, { t: 'chat', n: me.name, m: text });
+    }
+  });
+  ws.on('close', () => {
+    if (room && me) { room.remove(me); if (!room.players.size) rooms.delete(room.name); }
+  });
+});
+
+let last = Date.now();
+setInterval(() => {
+  const now = Date.now(); const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  for (const r of rooms.values()) r.tick(dt);
+}, TICK * 1000);
+
+server.listen(PORT, () => console.log(`The Parallel running on http://localhost:${PORT}`));

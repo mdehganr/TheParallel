@@ -1,2 +1,30 @@
-# TheParallel
-The game for those who work hard.
+# The Parallel
+
+A team strategy game with a GTA 2 look and feel, set in a stylized Kelowna.
+Four rival companies start in the dark. Explore together, then capture each other's headquarters.
+
+## Run it
+
+```
+npm install
+npm start          # http://localhost:3000
+```
+
+Open the page, pick a company and a role, and share the room code (`?room=myteam`) with teammates.
+Works on desktop (WASD / arrows, Space, 1-2-3 pings, Enter chat) and iPad (on-screen stick + FIRE/PING).
+
+## How it plays
+
+- **Fog of war**: the whole city is black. Your team shares one explored map. Areas nobody on your team can currently see are dimmed, and enemies there are hidden.
+- **Companies**: Orchard Corp (Downtown), Lakeview Capital (South Pandosy), Summit Energy (Glenmore), Bridgeway Logistics (Westside). Up to 6 players each.
+- **Roles**: Driver (armoured, ramming hits 2x), Scout (fast, huge sight radius), Hacker (captures HQs 3x faster), Medic (heals nearby teammates).
+- **Capture**: sit inside an enemy HQ ring. Capture speed is attackers' weight minus defenders' weight. Hackers count 3x.
+- **Absorption**: when a company loses its last HQ, its players are absorbed into the captor and share its map.
+- **Win**: own all four HQs. The round then resets and the city goes dark again.
+- **Teamwork tools**: pings (1 go here / 2 attack / 3 need help, or right-click), team chat, discovery announcements for landmarks.
+
+## Layout
+
+- `shared/common.js` constants, deterministic Kelowna tile map, car physics (used by server and client)
+- `server/index.js` rooms, vision filtering, combat, capture, WebSocket + static server
+- `public/` canvas client
