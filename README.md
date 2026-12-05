@@ -15,7 +15,7 @@ Works on desktop (WASD / arrows, Space, 1-2-3 pings, Enter chat) and iPad (on-sc
 
 ## How it plays
 
-- **Fog of war**: the whole city is black. Your team shares one explored map. Areas nobody on your team can currently see are dimmed, and enemies there are hidden.
+- **Fog of war**: the whole city is black. Your team shares one explored map. Once explored, an area stays lit for good. Enemies are only shown while someone on your team can see them.
 - **Companies**: Orchard Corp (Downtown), Lakeview Capital (South Pandosy), Summit Energy (North End), Hwy 97 Logistics (Orchard Park). Up to 6 players each.
 - **Roles**: Driver (armoured, ramming hits 2x), Scout (fast, huge sight radius), Hacker (captures HQs 3x faster), Medic (heals nearby teammates).
 - **Capture**: sit inside an enemy HQ ring. Capture speed is attackers' weight minus defenders' weight. Hackers count 3x.

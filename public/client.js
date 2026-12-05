@@ -430,7 +430,7 @@
     drawPings(ctx, now);
 
     // dim memory + fog
-    drawDim();
+    // explored areas stay fully lit; only never-seen tiles are black
     ctx.setTransform(s, 0, 0, s, (innerWidth / 2 - camX * zoom + sx) * dpr, (innerHeight / 2 - camY * zoom + sy) * dpr);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(fogC, 0, 0, W * TILE, H * TILE);
