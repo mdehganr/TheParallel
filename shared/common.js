@@ -18,10 +18,10 @@
   const SPAWN_RADIUS = 360;
 
   const ROLES = {
-    driver: { name: 'Driver', blurb: 'Armoured. Ramming hurts twice as much.', hp: 150, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 880, ram: 2, cap: 1, r: 17, fire: 0.25, len: 38, wid: 20 },
-    scout: { name: 'Scout', blurb: 'Fast and sees far. Fragile.', hp: 70, max: 490, accel: 640, brake: 900, turn: 3.1, vision: 1900, ram: 1, cap: 1, r: 13, fire: 0.3, len: 28, wid: 15 },
-    hacker: { name: 'Hacker', blurb: 'Captures HQs 3x faster.', hp: 100, max: 360, accel: 490, brake: 840, turn: 2.5, vision: 1040, ram: 1, cap: 3, r: 16, fire: 0.35, len: 36, wid: 20 },
-    medic: { name: 'Medic', blurb: 'Heals nearby teammates.', hp: 100, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 1040, ram: 1, cap: 1, r: 16, fire: 0.4, len: 36, wid: 20, heal: 11, healRadius: 520 },
+    driver: { name: 'Driver', blurb: 'Armoured. Ramming hurts twice as much.', hp: 150, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 880, ram: 2, cap: 1, r: 25, fire: 0.25, len: 38, wid: 20 },
+    scout: { name: 'Scout', blurb: 'Fast and sees far. Fragile.', hp: 70, max: 490, accel: 640, brake: 900, turn: 3.1, vision: 1900, ram: 1, cap: 1, r: 19, fire: 0.3, len: 28, wid: 15 },
+    hacker: { name: 'Hacker', blurb: 'Captures HQs 3x faster.', hp: 100, max: 360, accel: 490, brake: 840, turn: 2.5, vision: 1040, ram: 1, cap: 3, r: 23, fire: 0.35, len: 36, wid: 20 },
+    medic: { name: 'Medic', blurb: 'Heals nearby teammates.', hp: 100, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 1040, ram: 1, cap: 1, r: 23, fire: 0.4, len: 36, wid: 20, heal: 11, healRadius: 520 },
   };
 
   // Rectangles in tile coords (filled from the map file). Discovering any tile inside announces it to the team.
@@ -219,7 +219,9 @@
     return out;
   }
 
-  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
+  const SCALE = 1.45; // cars are drawn this much bigger than their base len/wid
+  const FOOT = { r: 7, max: 135, vis: 0.7 };
+  const API = { SCALE, FOOT, TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Common = API;
 })(typeof self !== 'undefined' ? self : this);

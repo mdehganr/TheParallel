@@ -4,7 +4,7 @@ const C = require('../shared/common.js');
 
 const CELL = 500;
 const TYPE = { CAR: 0, PED: 1, COP: 2 };
-const NPC_R = [18, 7, 18];
+const NPC_R = [26, 7, 26];
 let ROADS = [], GRID = new Map();
 
 function init(vec) {
@@ -183,14 +183,16 @@ function tick(room, dt, players) {
   }
   // players run into NPCs
   for (const p of players) {
-    if (!p.alive || Math.abs(p.v) < 70) continue;
-    const R = C.ROLES[p.role];
+    if (!p.alive || (!p.foot && Math.abs(p.v) < 70)) continue;
+    const R = C.ROLES[p.role], pr = p.foot ? C.FOOT.r : R.r;
     for (const n of room.npcs) {
       if (n.dead || n.type === TYPE.COP) continue;
-      const rr = R.r + NPC_R[n.type];
+      if (p.foot && (n.type !== TYPE.CAR || n.v < 60)) continue;
+      const rr = pr + NPC_R[n.type];
       if ((n.x - p.x) ** 2 + (n.y - p.y) ** 2 > rr * rr || n.cd > 0) continue;
       n.cd = 0.6;
       if (n.type === TYPE.PED) hitNpc(room, n, 50, p);
+      else if (p.foot) { p.hp -= n.v * 0.25; if (p.hp <= 0) room.kill(p, 'traffic', 4); }
       else { hitNpc(room, n, Math.abs(p.v) * 0.22, p); p.hp -= Math.abs(p.v) * 0.03; if (p.hp <= 0) room.kill(p, 'traffic', 4); }
     }
   }

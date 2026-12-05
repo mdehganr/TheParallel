@@ -16,6 +16,8 @@ const RESPAWN = 6, END_DELAY = 12, CAP_RATE = 3;
 C.loadMap(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna-vec.json'), 'utf8')));
 NPC.init(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna-vec.json'), 'utf8')));
 
+const prad = (p) => (p.foot ? C.FOOT.r : C.ROLES[p.role].r);
+const pvis = (p) => C.ROLES[p.role].vision * (p.foot ? C.FOOT.vis : 1);
 class Room {
   constructor(name) {
     this.name = name;
@@ -67,7 +69,7 @@ class Room {
       if (!C.hitsSolid(h.x + Math.cos(ang) * C.SPAWN_RADIUS, h.y + Math.sin(ang) * C.SPAWN_RADIUS, R.r + 3)) break;
     }
     p.x = h.x + Math.cos(ang) * C.SPAWN_RADIUS; p.y = h.y + Math.sin(ang) * C.SPAWN_RADIUS; p.a = ang; p.v = 0;
-    p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false; p.heat = 0; p.lastCrime = 0;
+    p.foot = false; p.car = null; p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false; p.heat = 0; p.lastCrime = 0;
     this.send(p, { t: 'spawn', x: p.x, y: p.y, a: p.a, co: p.co });
   }
 
@@ -94,7 +96,7 @@ class Room {
   visibleTo(co, x, y) {
     for (const q of this.players.values()) {
       if (q.co !== co || !q.alive) continue;
-      const v = C.ROLES[q.role].vision;
+      const v = pvis(q);
       const dx = q.x - x, dy = q.y - y;
       if (dx * dx + dy * dy < v * v) return true;
     }
@@ -102,7 +104,7 @@ class Room {
   }
 
   kill(victim, killerName, killerCo) {
-    victim.alive = false; victim.respawn = RESPAWN; victim.fire = false;
+    victim.alive = false; victim.foot = false; victim.car = null; victim.respawn = RESPAWN; victim.fire = false;
     const cn = (c) => (c === 4 ? 'law enforcement' : C.COMPANIES[c].name);
     if (killerCo !== 4) this.feed(killerCo, `${killerName} destroyed ${victim.name} (${cn(victim.co)})`, 'good');
     this.feed(victim.co, `${victim.name} was destroyed by ${killerName} (${cn(killerCo)})`, 'bad');
@@ -158,7 +160,7 @@ class Room {
         const R = C.ROLES[p.role];
         p.cd = R.fire;
         const sp = 1100;
-        this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 1.2, id: (this.bid = (this.bid || 0) + 1) });
+        this.bullets.push({ x: p.x + Math.cos(p.a) * (p.foot ? 14 : R.len * C.SCALE / 2), y: p.y + Math.sin(p.a) * (p.foot ? 14 : R.len * C.SCALE / 2), vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 1.2, id: (this.bid = (this.bid || 0) + 1) });
       }
     }
     this.bullets = this.bullets.filter((b) => {
@@ -173,14 +175,14 @@ class Room {
       if (b.co === 4) { // police fire
         for (const p of players) {
           if (!p.alive) continue;
-          const dx = p.x - b.x, dy = p.y - b.y, r = C.ROLES[p.role].r + 3;
+          const dx = p.x - b.x, dy = p.y - b.y, r = prad(p) + 3;
           if (dx * dx + dy * dy < r * r) { this.fx.push([Math.round(b.x), Math.round(b.y), 0]); p.hp -= 6; if (p.hp <= 0) this.kill(p, 'Police', 4); return false; }
         }
         return true;
       }
       for (const p of players) {
         if (!p.alive || p.co === b.co) continue;
-        const dx = p.x - b.x, dy = p.y - b.y, r = C.ROLES[p.role].r + 3;
+        const dx = p.x - b.x, dy = p.y - b.y, r = prad(p) + 3;
         if (dx * dx + dy * dy < r * r) {
           this.fx.push([Math.round(b.x), Math.round(b.y), 1]);
           p.hp -= 18;
@@ -206,7 +208,7 @@ class Room {
     for (const cd of this.pairCd.keys()) { const v = this.pairCd.get(cd) - dt; if (v <= 0) this.pairCd.delete(cd); else this.pairCd.set(cd, v); }
     for (let i = 0; i < players.length; i++) for (let j = i + 1; j < players.length; j++) {
       const a = players[i], b = players[j];
-      if (!a.alive || !b.alive || a.co === b.co) continue;
+      if (!a.alive || !b.alive || a.co === b.co || a.foot || b.foot) continue;
       const Ra = C.ROLES[a.role], Rb = C.ROLES[b.role];
       const dx = a.x - b.x, dy = a.y - b.y, rr = Ra.r + Rb.r;
       if (dx * dx + dy * dy > rr * rr) continue;
@@ -259,7 +261,7 @@ class Room {
     for (const p of players) {
       if (!p.alive) continue;
       const t = this.teams[p.co];
-      const rad = C.ROLES[p.role].vision / C.TILE;
+      const rad = pvis(p) / C.TILE;
       const cx = p.x / C.TILE, cy = p.y / C.TILE;
       for (let y = Math.max(0, Math.floor(cy - rad)); y <= Math.min(C.H - 1, Math.ceil(cy + rad)); y++) {
         for (let x = Math.max(0, Math.floor(cx - rad)); x <= Math.min(C.W - 1, Math.ceil(cx + rad)); x++) {
@@ -310,9 +312,11 @@ class Room {
       const ps = [];
       for (const q of players) {
         if (q.co === p.co || (q.alive && this.visibleTo(p.co, q.x, q.y))) {
-          ps.push([q.id, Math.round(q.x), Math.round(q.y), +q.a.toFixed(2), Math.round(q.hp), q.co, q.role, q.name, q.alive ? 1 : 0, Math.round(q.v)]);
+          ps.push([q.id, Math.round(q.x), Math.round(q.y), +q.a.toFixed(2), Math.round(q.hp), q.co, q.role, q.name, q.alive ? 1 : 0, Math.round(q.v), q.foot ? 1 : 0]);
         }
       }
+      const pk = [];
+      for (const q of players) if (q.alive && q.foot && q.car && (q.co === p.co || this.visibleTo(p.co, q.car.x, q.car.y))) pk.push([q.id, Math.round(q.car.x), Math.round(q.car.y), +q.car.a.toFixed(2), q.co, q.role]);
       const bs = [];
       for (const b of this.bullets) if (b.co === p.co || this.visibleTo(p.co, b.x, b.y)) bs.push([Math.round(b.x), Math.round(b.y), Math.round(b.vx), Math.round(b.vy), b.co, b.id]);
       const hqs = [];
@@ -324,7 +328,7 @@ class Room {
       for (const n of this.npcs) if (this.visibleTo(p.co, n.x, n.y)) ns.push([n.id, n.type, Math.round(n.x), Math.round(n.y), +n.a.toFixed(2), Math.round(n.hp), n.variant]);
       const bd = [];
       for (const [bi, hp] of this.bhp) { const bb = C.bldBox(bi); if (this.visibleTo(p.co, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2)) bd.push([bi, Math.round((1 - hp / this.bmax.get(bi)) * 100)]); }
-      this.send(p, { t: 's', n: ns, bd, w: NPC.stars(p), p: ps, b: bs, h: hqs, e: t.fresh, x: (this.fx || []).filter((f) => this.visibleTo(p.co, f[0], f[1])), rs: p.alive ? 0 : Math.ceil(p.respawn) });
+      this.send(p, { t: 's', pk, n: ns, bd, w: NPC.stars(p), p: ps, b: bs, h: hqs, e: t.fresh, x: (this.fx || []).filter((f) => this.visibleTo(p.co, f[0], f[1])), rs: p.alive ? 0 : Math.ceil(p.respawn) });
     }
     for (const t of this.teams) t.fresh = [];
     this.fx = [];
@@ -376,6 +380,8 @@ wss.on('connection', (ws) => {
       if (!me.alive || !Number.isFinite(m.x) || !Number.isFinite(m.y)) return;
       me.x = Math.max(0, Math.min(C.W * C.TILE, m.x)); me.y = Math.max(0, Math.min(C.H * C.TILE, m.y));
       me.a = +m.a || 0; me.v = Math.max(-400, Math.min(400, +m.v || 0)); me.fire = !!m.f;
+      me.foot = !!m.ft; me.car = null;
+      if (me.foot && Number.isFinite(m.cx) && Number.isFinite(m.cy)) me.car = { x: Math.max(0, Math.min(C.W * C.TILE, m.cx)), y: Math.max(0, Math.min(C.H * C.TILE, m.cy)), a: +m.ca || 0 };
     } else if (m.t === 'ping') {
       const k = [0, 1, 2].includes(m.k) ? m.k : 0;
       room.toTeam(me.co, { t: 'ping', x: +m.x || 0, y: +m.y || 0, k, n: me.name });

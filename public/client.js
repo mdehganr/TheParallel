@@ -117,7 +117,7 @@
         break;
       }
       case 'spawn':
-        if (my) { my.x = m.x; my.y = m.y; my.a = m.a; my.v = 0; my.alive = true; my.hp = ROLES[my.role].hp; my.co = m.co; respawnIn = 0; }
+        if (my) { my.x = m.x; my.y = m.y; my.a = m.a; my.v = 0; my.alive = true; my.foot = false; my.car = null; my.hp = ROLES[my.role].hp; my.co = m.co; respawnIn = 0; }
         break;
       case 'dead': if (my) { my.alive = false; shake = 0.4; explode(my.x, my.y); wrecks.push({ x: my.x, y: my.y, a: my.a, role: my.role, co: my.co, t: performance.now() }); } break;
       case 's': snapshot(m); break;
@@ -134,15 +134,16 @@
   function snapshot(m) {
     const seen = new Set();
     for (const p of m.p) {
-      const [id, x, y, a, hp, co, role, name, alive, v] = p;
+      const [id, x, y, a, hp, co, role, name, alive, v, foot] = p;
       seen.add(id);
       if (my && id === my.id) { if (hp < my.hp - 0.5 && alive) shake = Math.max(shake, 0.12); my.hp = hp; my.alive = !!alive; continue; }
       let o = others.get(id);
       if (!o) { o = { x, y, a }; others.set(id, o); }
-      if (o.alive && !alive) { explode(o.x, o.y); wrecks.push({ x: o.x, y: o.y, a: o.a, role, co, t: performance.now() }); }
-      Object.assign(o, { id, tx: x, ty: y, ta: a, hp, co, role, name, alive: !!alive, v });
+      if (o.alive && !alive) { explode(o.x, o.y); if (!o.foot) wrecks.push({ x: o.x, y: o.y, a: o.a, role, co, t: performance.now() }); }
+      Object.assign(o, { id, tx: x, ty: y, ta: a, hp, co, role, name, alive: !!alive, v, foot: !!foot });
     }
     for (const id of [...others.keys()]) if (!seen.has(id)) others.delete(id);
+    parked = new Map((m.pk || []).filter((q) => !my || q[0] !== my.id).map((q) => [q[0], q.slice(1)]));
     const nowT = performance.now(), cur = new Map();
     for (const b of m.b) cur.set(b[5], b);
     for (const f of (m.x || [])) {
@@ -194,12 +195,13 @@
     if (!my) return;
     if (e.key === 'Enter') { $('chat').classList.remove('hidden'); $('chat').focus(); e.preventDefault(); return; }
     if (['1', '2', '3'].includes(e.key)) { const w = screenToWorld(mouse.x, mouse.y); send({ t: 'ping', x: w.x, y: w.y, k: +e.key - 1 }); }
+    if (e.key.toLowerCase() === 'e' && !e.repeat) toggleCar();
     keys.add(e.key.toLowerCase());
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase())) e.preventDefault();
   });
   addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   addEventListener('blur', () => keys.clear());
-  canvas.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
+  canvas.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.moved = true; });
   canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!my) return; const w = screenToWorld(e.clientX, e.clientY); send({ t: 'ping', x: w.x, y: w.y, k: 0 }); });
 
   // touch controls
@@ -215,6 +217,7 @@
   stick.addEventListener('pointermove', (e) => { if (e.buttons || e.pressure) stickMove(e); });
   const stickEnd = () => { touchStick = { x: 0, y: 0 }; nub.style.left = '50px'; nub.style.top = '50px'; };
   stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
+  $('bEnter').addEventListener('pointerdown', (e) => { e.preventDefault(); toggleCar(); });
   $('bFire').addEventListener('pointerdown', () => { fireHeld = true; });
   $('bFire').addEventListener('pointerup', () => { fireHeld = false; });
   $('bFire').addEventListener('pointercancel', () => { fireHeld = false; });
@@ -387,9 +390,45 @@
   const CIV_COL = [['#c0392b', '#e6685a'], ['#2980b9', '#5aa9dc'], ['#27ae60', '#5fd48c'], ['#e5b61a', '#ffe066'], ['#dfe4e6', '#ffffff'], ['#7f8c8d', '#aab7b8'], ['#8e44ad', '#b57ad0'], ['#d35400', '#f5873a']];
   const SHIRT = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#ecf0f1', '#9b59b6', '#e67e22', '#34495e'];
 
+  const SC = Common.SCALE, FT = Common.FOOT;
+  function drawPerson(c, e, isMe) {
+    const col = COMPANIES[e.co].color, ph = e.walk || 0, st = e.moving ? Math.sin(ph) * 4 : 0;
+    c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.scale(1.7, 1.7);
+    c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(2, 3, 7, 11, 0, 0, 6.3); c.fill();
+    c.fillStyle = '#1d1f24'; c.beginPath(); c.ellipse(st, -3.5, 3.6, 2.4, 0, 0, 6.3); c.fill(); c.beginPath(); c.ellipse(-st, 3.5, 3.6, 2.4, 0, 0, 6.3); c.fill();
+    const g = c.createLinearGradient(0, -9, 0, 9); g.addColorStop(0, col); g.addColorStop(1, '#00000088');
+    c.fillStyle = col; c.beginPath(); c.ellipse(0, 0, 5, 9.5, 0, 0, 6.3); c.fill(); c.fillStyle = g; c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 0.8; c.stroke();
+    c.fillStyle = '#1b1b1b'; c.fillRect(3, 2.2, 15, 2.8); c.fillRect(2, 1.5, 5, 4.2);
+    c.fillStyle = '#d9a982'; c.beginPath(); c.arc(4.5, 5, 1.8, 0, 6.3); c.fill(); c.beginPath(); c.arc(4, -5, 1.8, 0, 6.3); c.fill();
+    c.fillStyle = '#d9a982'; c.beginPath(); c.arc(0, 0, 4.6, 0, 6.3); c.fill();
+    c.fillStyle = '#2a2018'; c.beginPath(); c.arc(-0.8, 0, 4.4, 1.2, 5.1); c.fill();
+    c.restore();
+    c.textAlign = 'center'; c.font = 'bold 11px Trebuchet MS'; c.lineWidth = 3; c.strokeStyle = '#000'; c.fillStyle = isMe ? '#fff' : col;
+    c.strokeText(e.name || 'You', e.x, e.y - 32); c.fillText(e.name || 'You', e.x, e.y - 32);
+    const hpMax = ROLES[e.role].hp;
+    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 17, e.y - 27, 34, 5); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 16, e.y - 26, 32 * Math.max(0, e.hp) / hpMax, 3); }
+  }
+  let parked = new Map(); // id -> [x,y,a,co,role]
+  function toggleCar() {
+    if (!my || !my.alive) return;
+    const R = ROLES[my.role];
+    if (!my.foot) {
+      if (Math.abs(my.v) > 120) { banner = { text: 'Slow down to get out', color: '#ffd54f' }; bannerUntil = performance.now() + 1200; return; }
+      const side = R.wid * SC / 2 + FT.r + 6, back = R.len * SC / 2 + FT.r + 6;
+      for (const [ang, d] of [[Math.PI / 2, side], [-Math.PI / 2, side], [Math.PI, back], [0, back]]) {
+        const px = my.x + Math.cos(my.a + ang) * d, py = my.y + Math.sin(my.a + ang) * d;
+        if (Common.hitsSolid(px, py, FT.r)) continue;
+        my.car = { x: my.x, y: my.y, a: my.a }; my.foot = true; my.v = 0; my.x = px; my.y = py; return;
+      }
+      banner = { text: 'No room to get out here', color: '#ffd54f' }; bannerUntil = performance.now() + 1200;
+    } else if (my.car && Math.hypot(my.x - my.car.x, my.y - my.car.y) < 130) {
+      my.x = my.car.x; my.y = my.car.y; my.a = my.car.a; my.v = 0; my.foot = false; my.car = null;
+    } else { banner = { text: 'Walk to your car and press E', color: '#ffd54f' }; bannerUntil = performance.now() + 1200; }
+  }
   function drawCivCar(c, n) {
     const L = 34, Wd = 17, pal = CIV_COL[n.variant % 8];
-    c.save(); c.translate(n.x, n.y); c.rotate(n.a);
+    c.save(); c.translate(n.x, n.y); c.rotate(n.a); c.scale(SC, SC);
     c.save(); c.rotate(-n.a); c.translate(4, 5); c.rotate(n.a); c.fillStyle = 'rgba(0,0,0,0.3)'; rr(c, -L / 2, -Wd / 2, L, Wd, 5); c.fill(); c.restore();
     c.fillStyle = '#0c0c0c'; for (const wx of [-L * 0.3, L * 0.3]) { c.fillRect(wx - 5, -Wd / 2 - 2, 10, 3.5); c.fillRect(wx - 5, Wd / 2 - 1.5, 10, 3.5); }
     const gr = c.createLinearGradient(0, -Wd / 2, 0, Wd / 2); gr.addColorStop(0, pal[1]); gr.addColorStop(0.5, pal[0]); gr.addColorStop(1, '#00000055');
@@ -404,7 +443,7 @@
   }
   function drawCop(c, n, now) {
     const L = 38, Wd = 20;
-    c.save(); c.translate(n.x, n.y); c.rotate(n.a);
+    c.save(); c.translate(n.x, n.y); c.rotate(n.a); c.scale(SC, SC);
     c.save(); c.rotate(-n.a); c.translate(5, 6); c.rotate(n.a); c.fillStyle = 'rgba(0,0,0,0.32)'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill(); c.restore();
     c.fillStyle = '#0c0c0c'; for (const wx of [-L * 0.3, L * 0.3]) { c.fillRect(wx - 5, -Wd / 2 - 2, 10, 4); c.fillRect(wx - 5, Wd / 2 - 2, 10, 4); }
     c.fillStyle = '#16181c'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill();
@@ -487,7 +526,7 @@
 
   function drawCar(c, e, isMe, wreck) {
     const R = ROLES[e.role], col = COMPANIES[e.co].color, L = R.len, Wd = R.wid, now = performance.now();
-    c.save(); c.translate(e.x, e.y); c.rotate(e.a);
+    c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.scale(SC, SC);
     // soft shadow
     c.save(); c.rotate(-e.a); c.translate(5, 6); c.rotate(e.a); c.fillStyle = 'rgba(0,0,0,0.33)'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill(); c.restore();
     // wheels
@@ -532,9 +571,9 @@
     if (wreck) return;
     c.textAlign = 'center';
     c.font = 'bold 11px Trebuchet MS'; c.lineWidth = 3; c.strokeStyle = '#000'; c.fillStyle = isMe ? '#fff' : col;
-    c.strokeText(e.name || 'You', e.x, e.y - 27); c.fillText(e.name || 'You', e.x, e.y - 27);
+    c.strokeText(e.name || 'You', e.x, e.y - 42); c.fillText(e.name || 'You', e.x, e.y - 42);
     const hpMax = R.hp;
-    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 17, e.y - 23, 34, 5); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 16, e.y - 22, 32 * Math.max(0, e.hp) / hpMax, 3); }
+    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 21, e.y - 37, 42, 6); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 20, e.y - 36, 40 * Math.max(0, e.hp) / hpMax, 4); }
   }
 
   // ---------- effects ----------
@@ -645,7 +684,7 @@
     const mates = [my, ...[...others.values()].filter((o) => o.co === my.co)];
     for (const m of mates) {
       if (m.alive === false) continue;
-      const r = ROLES[m.role].vision * zoom * dpr;
+      const r = ROLES[m.role].vision * (m.foot ? FT.vis : 1) * zoom * dpr;
       const sx = ((m.x - camX) * zoom + innerWidth / 2) * dpr, sy = ((m.y - camY) * zoom + innerHeight / 2) * dpr;
       const gr = dimX.createRadialGradient(sx, sy, r * 0.6, sx, sy, r);
       gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -679,11 +718,26 @@
       if (mag > 0.25) { st = Math.max(-1, Math.min(1, d * 2)) * (my.v < -5 ? -1 : 1); th = Math.abs(d) > 2.2 ? -1 : Math.min(1, mag * 1.3); }
     }
     const firing = keys.has(' ') || fireHeld;
-    if (my.alive) {
+    if (my.alive && my.foot) {
+      let mx = 0, mz = 0;
+      if (keys.has('w') || keys.has('arrowup')) mz -= 1;
+      if (keys.has('s') || keys.has('arrowdown')) mz += 1;
+      if (keys.has('d') || keys.has('arrowright')) mx += 1;
+      if (keys.has('a') || keys.has('arrowleft')) mx -= 1;
+      mx += touchStick.x; mz += touchStick.y;
+      const mm = Math.hypot(mx, mz); if (mm > 1) { mx /= mm; mz /= mm; }
+      const nx = my.x + mx * FT.max * dt, ny = my.y + mz * FT.max * dt;
+      if (!Common.hitsSolid(nx, ny, FT.r)) { my.x = nx; my.y = ny; }
+      else if (!Common.hitsSolid(nx, my.y, FT.r)) my.x = nx;
+      else if (!Common.hitsSolid(my.x, ny, FT.r)) my.y = ny;
+      my.v = 0; my.moving = mm > 0.1; if (my.moving) my.walk = (my.walk || 0) + dt * 11;
+      if (mouse.moved) { const w = screenToWorld(mouse.x, mouse.y); my.a = Math.atan2(w.y - my.y, w.x - my.x); }
+      else if (mm > 0.1) my.a = Math.atan2(mz, mx);
+    } else if (my.alive) {
       Common.stepCar(my, { th, st }, dt, R);
       // soft collisions with visible cars
       for (const o of others.values()) {
-        if (!o.alive) continue;
+        if (!o.alive || o.foot) continue;
         const dx = my.x - o.x, dy = my.y - o.y, d = Math.hypot(dx, dy), rr = R.r + ROLES[o.role].r;
         if (d < rr && d > 0.01) {
           const nx = my.x + (dx / d) * (rr - d), ny = my.y + (dy / d) * (rr - d);
@@ -693,10 +747,11 @@
       }
     } else my.v = 0;
     sendT -= dt;
-    if (sendT <= 0) { sendT = 0.05; send({ t: 'st', x: my.x, y: my.y, a: my.a, v: my.v, f: my.alive && firing ? 1 : 0 }); }
+    if (sendT <= 0) { sendT = 0.05; send({ t: 'st', x: my.x, y: my.y, a: my.a, v: my.v, f: my.alive && firing ? 1 : 0, ft: my.foot ? 1 : 0, cx: my.car ? my.car.x : 0, cy: my.car ? my.car.y : 0, ca: my.car ? my.car.a : 0 }); }
 
     // interpolate others
     for (const o of others.values()) {
+      o.moving = Math.hypot(o.tx - o.x, o.ty - o.y) > 1.5; if (o.moving) o.walk = (o.walk || 0) + dt * 11;
       o.x += (o.tx - o.x) * Math.min(1, dt * 14); o.y += (o.ty - o.y) * Math.min(1, dt * 14);
       o.a += Math.atan2(Math.sin(o.ta - o.a), Math.cos(o.ta - o.a)) * Math.min(1, dt * 14);
     }
@@ -756,8 +811,8 @@
       ctx.globalAlpha = 1;
     }
     // headlights, wrecks, cars, effects
-    for (const o of others.values()) if (o.alive) drawHeadlights(ctx, o);
-    if (my.alive) drawHeadlights(ctx, my);
+    for (const o of others.values()) if (o.alive && !o.foot) drawHeadlights(ctx, o);
+    if (my.alive && !my.foot) drawHeadlights(ctx, my);
     for (const n of npcs.values()) {
       n.x += (n.tx - n.x) * Math.min(1, dt * 12); n.y += (n.ty - n.y) * Math.min(1, dt * 12);
       n.a += Math.atan2(Math.sin(n.ta - n.a), Math.cos(n.ta - n.a)) * Math.min(1, dt * 12);
@@ -766,8 +821,17 @@
     for (const n of npcs.values()) { if (n.type === 2) drawHeadlights(ctx, n); }
     for (const w of wrecks) drawCar(ctx, w, false, true);
     for (const n of npcs.values()) { if (n.type === 0) drawCivCar(ctx, n); else if (n.type === 2) drawCop(ctx, n, now); }
-    for (const o of others.values()) if (o.alive) drawCar(ctx, o, false);
-    if (my.alive) drawCar(ctx, { ...my, name: $('name').value }, true);
+    for (const q of parked.values()) drawCar(ctx, { x: q[0], y: q[1], a: q[2], co: q[3], role: q[4], hp: 9999, v: 0, name: ' ' }, false);
+    if (my.alive && my.foot && my.car) {
+      drawCar(ctx, { ...my.car, co: my.co, role: my.role, hp: 9999, v: 0, name: ' ' }, false);
+      if (Math.hypot(my.x - my.car.x, my.y - my.car.y) < 130) {
+        const pu = 0.6 + 0.4 * Math.sin(now / 160);
+        ctx.strokeStyle = `rgba(255,235,120,${pu})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(my.car.x, my.car.y, 46, 0, 6.3); ctx.stroke();
+        ctx.fillStyle = '#000'; ctx.fillRect(my.car.x - 12, my.car.y - 66, 24, 20); ctx.fillStyle = '#ffe97a'; ctx.font = 'bold 15px Trebuchet MS'; ctx.textAlign = 'center'; ctx.fillText('E', my.car.x, my.car.y - 51);
+      }
+    }
+    for (const o of others.values()) if (o.alive) { if (o.foot) drawPerson(ctx, o, false); else drawCar(ctx, o, false); }
+    if (my.alive) { if (my.foot) drawPerson(ctx, { ...my, name: $('name').value }, true); else drawCar(ctx, { ...my, name: $('name').value }, true); }
     stepParts(dt); damageEffects(dt, now); drawParts(ctx);
     drawBiz(ctx, now);
     drawPings(ctx, now);
