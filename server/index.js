@@ -110,7 +110,7 @@ class Room {
         const R = C.ROLES[p.role];
         p.cd = R.fire;
         const sp = 720;
-        this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 0.9 });
+        this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 0.9, id: (this.bid = (this.bid || 0) + 1) });
       }
     }
     this.bullets = this.bullets.filter((b) => {
@@ -237,7 +237,7 @@ class Room {
         }
       }
       const bs = [];
-      for (const b of this.bullets) if (b.co === p.co || this.visibleTo(p.co, b.x, b.y)) bs.push([Math.round(b.x), Math.round(b.y), Math.round(b.vx), Math.round(b.vy), b.co]);
+      for (const b of this.bullets) if (b.co === p.co || this.visibleTo(p.co, b.x, b.y)) bs.push([Math.round(b.x), Math.round(b.y), Math.round(b.vx), Math.round(b.vy), b.co, b.id]);
       const hqs = [];
       for (const h of this.hqs) {
         const known = h.owner === p.co || t.explored[Math.floor(h.y / C.TILE) * C.W + Math.floor(h.x / C.TILE)];

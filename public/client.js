@@ -56,6 +56,14 @@
   const fogC = document.createElement('canvas'); fogC.width = W; fogC.height = H;
   const fogX = fogC.getContext('2d'); const fogImg = fogX.createImageData(W, H);
   for (let i = 0; i < W * H; i++) fogImg.data[i * 4 + 3] = 255;
+  const fogB = document.createElement('canvas'); fogB.width = W; fogB.height = H;
+  const fogBX = fogB.getContext('2d');
+  function refreshFog() {
+    fogX.putImageData(fogImg, 0, 0);
+    fogBX.clearRect(0, 0, W, H);
+    if ('filter' in fogBX) fogBX.filter = 'blur(1.4px)';
+    fogBX.drawImage(fogC, 0, 0); fogBX.filter = 'none';
+  }
   const mmC = document.createElement('canvas'); mmC.width = W; mmC.height = H;
   const mmX = mmC.getContext('2d');
   const MM_COL = ['#555a60', '#8d8878', '#6b5d57', '#3b6e9a', '#7a6a50', '#4f7035', '#2c5128', '#8d8a85'];
@@ -102,13 +110,13 @@
         const bytes = Uint8Array.from(atob(m.b), (c) => c.charCodeAt(0));
         const bits = Common.unpackBits(bytes, W * H);
         for (let i = 0; i < bits.length; i++) if (bits[i]) markExplored(i);
-        fogX.putImageData(fogImg, 0, 0);
+        refreshFog();
         break;
       }
       case 'spawn':
         if (my) { my.x = m.x; my.y = m.y; my.a = m.a; my.v = 0; my.alive = true; my.hp = ROLES[my.role].hp; my.co = m.co; respawnIn = 0; }
         break;
-      case 'dead': if (my) { my.alive = false; shake = 0.4; } break;
+      case 'dead': if (my) { my.alive = false; shake = 0.4; explode(my.x, my.y); wrecks.push({ x: my.x, y: my.y, a: my.a, role: my.role, co: my.co, t: performance.now() }); } break;
       case 's': snapshot(m); break;
       case 'ev': addFeed(m.m, m.k); if (m.k === 'big') showBanner(m.m, '#ffd54f', 3500); break;
       case 'chat': addFeed(m.n + ': ' + m.m, 'chat'); break;
@@ -123,16 +131,22 @@
     for (const p of m.p) {
       const [id, x, y, a, hp, co, role, name, alive, v] = p;
       seen.add(id);
-      if (my && id === my.id) { my.hp = hp; my.alive = !!alive; continue; }
+      if (my && id === my.id) { if (hp < my.hp - 0.5 && alive) shake = Math.max(shake, 0.12); my.hp = hp; my.alive = !!alive; continue; }
       let o = others.get(id);
       if (!o) { o = { x, y, a }; others.set(id, o); }
+      if (o.alive && !alive) { explode(o.x, o.y); wrecks.push({ x: o.x, y: o.y, a: o.a, role, co, t: performance.now() }); }
       Object.assign(o, { id, tx: x, ty: y, ta: a, hp, co, role, name, alive: !!alive, v });
     }
     for (const id of [...others.keys()]) if (!seen.has(id)) others.delete(id);
-    bullets = m.b; bulletsAt = performance.now();
+    const nowT = performance.now(), cur = new Map();
+    for (const b of m.b) cur.set(b[5], b);
+    for (const [id, b] of prevBullets) if (!cur.has(id)) { const dt = (nowT - bulletsAt) / 1000; spark(b[0] + b[2] * Math.min(dt, 0.06), b[1] + b[3] * Math.min(dt, 0.06)); }
+    for (const [id, b] of cur) if (!prevBullets.has(id)) flash(b[0], b[1]);
+    prevBullets = cur;
+    bullets = m.b; bulletsAt = nowT;
     hqState = m.h;
     respawnIn = m.rs;
-    if (m.e.length) { for (const i of m.e) markExplored(i); fogX.putImageData(fogImg, 0, 0); }
+    if (m.e.length) { for (const i of m.e) markExplored(i); refreshFog(); }
   }
 
   const feedEl = $('feed');
@@ -192,69 +206,113 @@
   addEventListener('resize', resize); resize();
   const screenToWorld = (sx, sy) => ({ x: (sx - innerWidth / 2) / zoom + camX, y: (sy - innerHeight / 2) / zoom + camY });
 
-  const ROOFS = ['#b9a77f', '#9aa3ad', '#a78a7a', '#7f94a8', '#c2b59b', '#8d9b83', '#b08968', '#969088'];
+  const ROOFS = [
+    { base: '#a79f8e', style: 'gravel' }, { base: '#8e98a3', style: 'metal' }, { base: '#a9644f', style: 'tile' }, { base: '#7b8fa4', style: 'flat' },
+    { base: '#b9ae93', style: 'gravel' }, { base: '#7e8f76', style: 'metal' }, { base: '#9b7050', style: 'tile' }, { base: '#d0d0cb', style: 'membrane' },
+  ];
   const tileAtG = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? T.BLDG : map[y * W + x]);
 
   function drawTile(c, tx, ty, px, py) {
-    const t = map[ty * W + tx], S = TILE, h = Common.hash(tx, ty, 1);
+    const t = map[ty * W + tx], S = TILE, h = Common.hash(tx, ty, 1), h2 = Common.hash(tx, ty, 2);
+    const isB = (x, y) => tileAtG(x, y) === T.BLDG;
     switch (t) {
       case T.ROAD: {
-        c.fillStyle = h > 0.5 ? '#4a4f55' : '#474c52'; c.fillRect(px, py, S, S);
-        if (h > 0.86) { c.fillStyle = 'rgba(0,0,0,0.12)'; c.fillRect(px + h * 18, py + h * 10, 9, 2); }
+        c.fillStyle = h > 0.5 ? '#4a4f55' : '#464b51'; c.fillRect(px, py, S, S);
+        for (let k = 0; k < 6; k++) { const a = Common.hash(tx * 9 + k, ty * 5, 3), b = Common.hash(tx * 3, ty * 7 + k, 4); c.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.10)'; c.fillRect(px + a * 30, py + b * 30, 2, 2); }
+        if (h > 0.9) { c.fillStyle = 'rgba(0,0,0,0.14)'; c.fillRect(px + h * 14, py + h2 * 20, 12, 3); }
         const isR = (x, y) => { const k = tileAtG(x, y); return k === T.ROAD || k === T.BRIDGE; };
-        c.fillStyle = '#7b7f84';
+        c.fillStyle = '#8a8e93';
         if (!isR(tx - 1, ty)) c.fillRect(px, py, 3, S);
         if (!isR(tx + 1, ty)) c.fillRect(px + S - 3, py, 3, S);
         if (!isR(tx, ty - 1)) c.fillRect(px, py, S, 3);
         if (!isR(tx, ty + 1)) c.fillRect(px, py + S - 3, S, 3);
-        // centre line on straight two-wide roads
-        if (isR(tx - 1, ty) && isR(tx + 1, ty) && !isR(tx, ty - 1) && isR(tx, ty + 1) && !isR(tx, ty + 2)) { c.fillStyle = '#d8c04a'; c.fillRect(px, py + S - 2, S, 4); }
-        if (isR(tx, ty - 1) && isR(tx, ty + 1) && !isR(tx - 1, ty) && isR(tx + 1, ty) && !isR(tx + 2, ty)) { c.fillStyle = '#d8c04a'; c.fillRect(px + S - 2, py, 4, S); }
+        c.fillStyle = 'rgba(0,0,0,0.25)';
+        if (!isR(tx - 1, ty)) c.fillRect(px + 3, py, 1, S);
+        if (!isR(tx, ty - 1)) c.fillRect(px, py + 3, S, 1);
+        // double-yellow centre line on straight two-wide roads, dashed white lane on wider ones
+        const hz = isR(tx - 1, ty) && isR(tx + 1, ty), vt = isR(tx, ty - 1) && isR(tx, ty + 1);
+        if (hz && !vt && !isR(tx, ty - 1) && isR(tx, ty + 1) && !isR(tx, ty + 2)) { c.fillStyle = '#e0c64a'; c.fillRect(px, py + S - 3, S, 2); }
+        if (vt && !hz && !isR(tx - 1, ty) && isR(tx + 1, ty) && !isR(tx + 2, ty)) { c.fillStyle = '#e0c64a'; c.fillRect(px + S - 3, py, 2, S); }
+        if (hz && !vt && isR(tx, ty - 1) === false && isR(tx, ty + 1) && isR(tx, ty + 2) && isR(tx, ty + 3) === false) { c.fillStyle = 'rgba(255,255,255,0.8)'; if (tx % 2 === 0) c.fillRect(px + 4, py + S - 1, 20, 2); }
         break;
       }
-      case T.WALK: c.fillStyle = '#9c9684'; c.fillRect(px, py, S, S); c.strokeStyle = 'rgba(0,0,0,0.12)'; c.strokeRect(px + 0.5, py + 0.5, S - 1, S - 1); break;
-      case T.PLAZA: c.fillStyle = '#8d8a85'; c.fillRect(px, py, S, S); c.strokeStyle = 'rgba(0,0,0,0.1)'; c.strokeRect(px + 0.5, py + 0.5, S - 1, S - 1); if (h > 0.8) { c.fillStyle = 'rgba(255,255,255,0.25)'; c.fillRect(px + 4, py + 10, 24, 2); } break;
-      case T.GRASS: case T.TREE:
-        c.fillStyle = h > 0.5 ? '#5d7d3f' : '#587a3c'; c.fillRect(px, py, S, S);
-        c.fillStyle = 'rgba(0,0,0,0.07)'; c.fillRect(px + h * 22, py + (1 - h) * 22, 5, 3);
+      case T.WALK: {
+        c.fillStyle = h > 0.5 ? '#a39d8a' : '#9d9784'; c.fillRect(px, py, S, S);
+        c.fillStyle = 'rgba(0,0,0,0.16)'; c.fillRect(px, py + S - 1, S, 1); c.fillRect(px + S - 1, py, 1, S); c.fillRect(px + 15, py, 1, S);
+        c.fillStyle = 'rgba(255,255,255,0.1)'; c.fillRect(px, py, S, 1);
+        break;
+      }
+      case T.PLAZA: {
+        c.fillStyle = '#8f8c87'; c.fillRect(px, py, S, S);
+        c.fillStyle = 'rgba(0,0,0,0.1)'; c.fillRect(px, py + S - 1, S, 1); c.fillRect(px + S - 1, py, 1, S);
+        if (h > 0.45) { c.fillStyle = 'rgba(255,255,255,0.55)'; for (let k = 4; k < S; k += 9) c.fillRect(px + k, py + 12, 2, 16); }
+        if (h2 > 0.93) { c.fillStyle = 'rgba(0,0,0,0.18)'; c.fillRect(px + 8, py + 6, 16, 8); }
+        break;
+      }
+      case T.GRASS: case T.TREE: {
+        c.fillStyle = h > 0.5 ? '#5f8140' : '#5a7c3c'; c.fillRect(px, py, S, S);
+        for (let k = 0; k < 5; k++) { const a = Common.hash(tx * 13 + k, ty * 3, 6), b = Common.hash(tx * 5, ty * 11 + k, 7); c.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.09)'; c.fillRect(px + a * 28, py + b * 28, 3, 2); }
         if (t === T.TREE) {
-          c.fillStyle = 'rgba(0,0,0,0.25)'; c.beginPath(); c.arc(px + 18, py + 19, 13, 0, 6.3); c.fill();
-          c.fillStyle = '#2f5a2a'; c.beginPath(); c.arc(px + 16, py + 16, 13, 0, 6.3); c.fill();
-          c.fillStyle = '#3f7a35'; c.beginPath(); c.arc(px + 13, py + 12, 7, 0, 6.3); c.fill();
+          c.fillStyle = 'rgba(0,0,0,0.30)'; c.beginPath(); c.arc(px + 21, py + 22, 13, 0, 6.3); c.fill();
+          c.fillStyle = '#244d22'; c.beginPath(); c.arc(px + 16, py + 16, 14, 0, 6.3); c.fill();
+          c.fillStyle = '#2f6a2c'; c.beginPath(); c.arc(px + 15, py + 15, 11, 0, 6.3); c.fill();
+          c.fillStyle = '#3f8a38'; c.beginPath(); c.arc(px + 12, py + 11, 6.5, 0, 6.3); c.fill();
+          c.fillStyle = 'rgba(255,255,255,0.15)'; c.beginPath(); c.arc(px + 10, py + 9, 2.5, 0, 6.3); c.fill();
         }
         break;
+      }
       case T.WATER: {
-        c.fillStyle = '#3b6e9a'; c.fillRect(px, py, S, S);
-        c.fillStyle = 'rgba(255,255,255,0.12)';
-        if (h > 0.55) c.fillRect(px + h * 16, py + 8, 10, 2);
-        if (h < 0.35) c.fillRect(px + 6, py + 20 + h * 8, 12, 2);
-        c.fillStyle = '#7fb0cf';
-        if (tileAtG(tx - 1, ty) !== T.WATER && tileAtG(tx - 1, ty) !== T.BRIDGE) c.fillRect(px, py, 3, S);
-        if (tileAtG(tx + 1, ty) !== T.WATER && tileAtG(tx + 1, ty) !== T.BRIDGE) c.fillRect(px + S - 3, py, 3, S);
+        let shallow = false;
+        for (let dy = -1; dy <= 1 && !shallow; dy++) for (let dx = -1; dx <= 1; dx++) { const k = tileAtG(tx + dx, ty + dy); if (k !== T.WATER && k !== T.BRIDGE) { shallow = true; break; } }
+        c.fillStyle = shallow ? '#4a88b3' : (h > 0.5 ? '#2f5f8c' : '#2c5b88'); c.fillRect(px, py, S, S);
+        const nw = (x, y) => { const k = tileAtG(x, y); return k === T.WATER || k === T.BRIDGE; };
+        c.fillStyle = 'rgba(255,255,255,0.55)';
+        if (!nw(tx - 1, ty)) c.fillRect(px, py, 3, S);
+        if (!nw(tx + 1, ty)) c.fillRect(px + S - 3, py, 3, S);
+        if (!nw(tx, ty - 1)) c.fillRect(px, py, S, 3);
+        if (!nw(tx, ty + 1)) c.fillRect(px, py + S - 3, S, 3);
         break;
       }
       case T.BRIDGE: {
-        c.fillStyle = '#3b6e9a'; c.fillRect(px, py, S, S);
-        c.fillStyle = '#7a6a50'; c.fillRect(px, py, S, S);
-        c.fillStyle = 'rgba(0,0,0,0.18)'; for (let k = 0; k < S; k += 8) c.fillRect(px + k, py, 1, S);
-        c.fillStyle = '#4a4036';
-        if (tileAtG(tx, ty - 1) !== T.BRIDGE && tileAtG(tx, ty - 1) !== T.ROAD) c.fillRect(px, py, S, 4);
-        if (tileAtG(tx, ty + 1) !== T.BRIDGE && tileAtG(tx, ty + 1) !== T.ROAD) c.fillRect(px, py + S - 4, S, 4);
+        c.fillStyle = '#6f6a62'; c.fillRect(px, py, S, S);
+        c.fillStyle = 'rgba(0,0,0,0.2)'; for (let k = 0; k < S; k += 8) c.fillRect(px + k, py, 1, S);
+        c.fillStyle = '#d8c04a'; if (tileAtG(tx, ty - 1) === T.BRIDGE && tileAtG(tx, ty + 1) === T.BRIDGE) c.fillRect(px + S - 1, py, 2, S);
+        c.fillStyle = '#3a342c';
+        if (tileAtG(tx, ty - 1) !== T.BRIDGE && tileAtG(tx, ty - 1) !== T.ROAD) { c.fillRect(px, py, S, 5); c.fillStyle = '#b9b1a3'; c.fillRect(px, py + 5, S, 1); }
+        c.fillStyle = '#3a342c';
+        if (tileAtG(tx, ty + 1) !== T.BRIDGE && tileAtG(tx, ty + 1) !== T.ROAD) { c.fillRect(px, py + S - 5, S, 5); c.fillStyle = '#b9b1a3'; c.fillRect(px, py + S - 6, S, 1); }
+        c.fillStyle = '#3a342c';
+        if (tileAtG(tx - 1, ty) !== T.BRIDGE && tileAtG(tx - 1, ty) !== T.ROAD) c.fillRect(px, py, 5, S);
+        if (tileAtG(tx + 1, ty) !== T.BRIDGE && tileAtG(tx + 1, ty) !== T.ROAD) c.fillRect(px + S - 5, py, 5, S);
         break;
       }
       case T.BLDG: {
-        const base = ROOFS[Math.floor(Common.hash((tx / 3) | 0, (ty / 3) | 0, 9) * ROOFS.length)];
-        c.fillStyle = base; c.fillRect(px, py, S, S);
-        c.fillStyle = 'rgba(255,255,255,0.08)'; c.fillRect(px, py, S, 2);
-        if (h > 0.82) { c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(px + 8, py + 8, 10, 10); c.fillStyle = '#c9ccd0'; c.fillRect(px + 9, py + 9, 8, 8); }
-        c.fillStyle = 'rgba(0,0,0,0.45)';
-        if (tileAtG(tx, ty + 1) !== T.BLDG) c.fillRect(px, py + S - 4, S, 4);
-        if (tileAtG(tx + 1, ty) !== T.BLDG) c.fillRect(px + S - 4, py, 4, S);
-        c.fillStyle = 'rgba(0,0,0,0.2)';
-        if (tileAtG(tx, ty - 1) !== T.BLDG) c.fillRect(px, py, S, 2);
-        if (tileAtG(tx - 1, ty) !== T.BLDG) c.fillRect(px, py, 2, S);
+        const R = ROOFS[Math.floor(Common.hash((tx / 3) | 0, (ty / 3) | 0, 9) * ROOFS.length)];
+        c.fillStyle = R.base; c.fillRect(px, py, S, S);
+        if (R.style === 'gravel') { for (let k = 0; k < 9; k++) { const a = Common.hash(tx * 7 + k, ty, 8), b = Common.hash(tx, ty * 7 + k, 8); c.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)'; c.fillRect(px + a * 29, py + b * 29, 2, 2); } }
+        else if (R.style === 'metal') { c.fillStyle = 'rgba(0,0,0,0.15)'; for (let k = 3; k < S; k += 8) c.fillRect(px + k, py, 2, S); c.fillStyle = 'rgba(255,255,255,0.12)'; for (let k = 5; k < S; k += 8) c.fillRect(px + k, py, 1, S); }
+        else if (R.style === 'tile') { for (let k = 0; k < S; k += 6) { c.fillStyle = 'rgba(0,0,0,0.2)'; c.fillRect(px, py + k, S, 1); c.fillStyle = 'rgba(255,255,255,0.1)'; c.fillRect(px, py + k + 1, S, 1); } }
+        else if (R.style === 'flat') { c.fillStyle = 'rgba(255,255,255,0.07)'; c.fillRect(px, py, S, S / 2); }
+        else { c.fillStyle = 'rgba(0,0,0,0.07)'; c.fillRect(px + 15, py, 1, S); c.fillRect(px, py + 15, S, 1); }
+        if (h > 0.84) { c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(px + 9, py + 10, 14, 14); c.fillStyle = '#cfd2d6'; c.fillRect(px + 8, py + 8, 14, 14); c.fillStyle = '#9aa0a6'; c.fillRect(px + 10, py + 10, 10, 10); c.fillStyle = '#2d3238'; c.beginPath(); c.arc(px + 15, py + 15, 4, 0, 6.3); c.fill(); }
+        else if (h < 0.07) { c.fillStyle = '#7fb7d9'; c.fillRect(px + 8, py + 8, 16, 12); c.fillStyle = 'rgba(255,255,255,0.5)'; c.fillRect(px + 9, py + 9, 5, 10); }
+        c.fillStyle = 'rgba(255,255,255,0.28)';
+        if (!isB(tx, ty - 1)) c.fillRect(px, py, S, 2);
+        if (!isB(tx - 1, ty)) c.fillRect(px, py, 2, S);
+        c.fillStyle = 'rgba(0,0,0,0.55)';
+        if (!isB(tx, ty + 1)) c.fillRect(px, py + S - 6, S, 6);
+        if (!isB(tx + 1, ty)) c.fillRect(px + S - 6, py, 6, S);
+        c.fillStyle = 'rgba(0,0,0,0.35)';
+        if (!isB(tx, ty + 1)) c.fillRect(px, py + S - 1, S, 1);
+        if (!isB(tx + 1, ty)) c.fillRect(px + S - 1, py, 1, S);
         break;
       }
+    }
+    // shadows cast by neighbouring buildings (light from top-left)
+    if (t !== T.BLDG && t !== T.WATER) {
+      c.fillStyle = 'rgba(0,0,0,0.30)';
+      if (isB(tx - 1, ty)) c.fillRect(px, py, 11, S);
+      if (isB(tx, ty - 1)) c.fillRect(px, py, S, 11);
     }
   }
 
@@ -293,28 +351,100 @@
     }
   }
 
-  function drawCar(c, e, isMe) {
-    const R = ROLES[e.role], col = COMPANIES[e.co].color;
+  function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  const BODY = { driver: ['#8a2a2a', '#b84a4a', '#561616'], scout: ['#d6d6d2', '#ffffff', '#9a9a96'], hacker: ['#363c45', '#5a626e', '#1c2026'], medic: ['#efefef', '#ffffff', '#b8b8b8'] };
+
+  function drawCar(c, e, isMe, wreck) {
+    const R = ROLES[e.role], col = COMPANIES[e.co].color, L = R.len, Wd = R.wid, now = performance.now();
     c.save(); c.translate(e.x, e.y); c.rotate(e.a);
-    const L = R.len, Wd = R.wid;
-    c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(-L / 2 + 3, -Wd / 2 + 3, L, Wd);
-    const body = e.role === 'medic' ? '#f2f2f2' : e.role === 'hacker' ? '#2f343b' : e.role === 'driver' ? '#6e1f1f' : '#d9d9d9';
-    c.fillStyle = body; c.fillRect(-L / 2, -Wd / 2, L, Wd);
-    c.fillStyle = col; c.fillRect(-L / 2, -Wd / 2, L, 4); c.fillRect(-L / 2, Wd / 2 - 4, L, 4);
-    c.fillStyle = '#10151a'; c.fillRect(L * 0.08, -Wd / 2 + 4, L * 0.22, Wd - 8);
-    c.fillRect(-L * 0.38, -Wd / 2 + 4, L * 0.12, Wd - 8);
-    if (e.role === 'medic') { c.fillStyle = '#d32f2f'; c.fillRect(-L * 0.18, -2, 10, 4); c.fillRect(-L * 0.18 + 3, -5, 4, 10); }
-    if (e.role === 'hacker') { c.fillStyle = col; c.fillRect(-L * 0.2, -3, 8, 6); }
-    if (e.role === 'scout') { c.fillStyle = '#ff5252'; c.fillRect(-L * 0.45, -2, 3, 4); }
-    c.fillStyle = '#fff6b0'; c.fillRect(L / 2 - 3, -Wd / 2 + 2, 3, 4); c.fillRect(L / 2 - 3, Wd / 2 - 6, 3, 4);
+    // soft shadow
+    c.save(); c.rotate(-e.a); c.translate(5, 6); c.rotate(e.a); c.fillStyle = 'rgba(0,0,0,0.33)'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill(); c.restore();
+    // wheels
+    c.fillStyle = '#0c0c0c';
+    for (const wx of [-L * 0.3, L * 0.3]) { c.fillRect(wx - 5, -Wd / 2 - 2, 10, 4); c.fillRect(wx - 5, Wd / 2 - 2, 10, 4); }
+    // body with shading
+    const pal = wreck ? ['#2b2a28', '#3a3836', '#161514'] : BODY[e.role];
+    const gr = c.createLinearGradient(0, -Wd / 2, 0, Wd / 2);
+    gr.addColorStop(0, pal[1]); gr.addColorStop(0.5, pal[0]); gr.addColorStop(1, pal[2]);
+    c.fillStyle = gr; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.65)'; c.lineWidth = 1; c.stroke();
+    if (!wreck) {
+      // team colour: stripes down the sides + hood panel
+      c.fillStyle = col; c.fillRect(-L / 2 + 3, -Wd / 2 + 1, L - 6, 2.5); c.fillRect(-L / 2 + 3, Wd / 2 - 3.5, L - 6, 2.5);
+      c.globalAlpha = 0.85; c.fillRect(L * 0.3, -Wd / 2 + 4, L * 0.17, Wd - 8); c.globalAlpha = 1;
+      // windows
+      const wg = c.createLinearGradient(0, -Wd / 2, 0, Wd / 2); wg.addColorStop(0, '#6f8ea8'); wg.addColorStop(1, '#16212b');
+      c.fillStyle = wg; rr(c, L * 0.06, -Wd / 2 + 3.5, L * 0.2, Wd - 7, 2); c.fill(); rr(c, -L * 0.4, -Wd / 2 + 3.5, L * 0.12, Wd - 7, 2); c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(L * 0.1, -Wd / 2 + 5, 2, Wd - 12);
+      // roof highlight
+      c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(-L * 0.24, -Wd / 2 + 4, L * 0.28, Wd - 8);
+      if (e.role === 'medic') {
+        c.fillStyle = '#d32f2f'; c.fillRect(-L * 0.17, -1.8, 9, 3.6); c.fillRect(-L * 0.17 + 2.7, -4.5, 3.6, 9);
+        const fl = Math.floor(now / 160) % 2;
+        c.fillStyle = fl ? '#ff3b30' : '#2f6bff'; c.fillRect(-L * 0.02, -Wd / 2 + 2, 4, 6); c.fillStyle = fl ? '#2f6bff' : '#ff3b30'; c.fillRect(-L * 0.02, Wd / 2 - 8, 4, 6);
+      } else if (e.role === 'hacker') {
+        c.fillStyle = '#9aa0a6'; c.beginPath(); c.arc(-L * 0.14, 0, 4.5, 0, 6.3); c.fill(); c.strokeStyle = col; c.lineWidth = 1.5; c.stroke();
+        c.fillStyle = col; c.fillRect(-L * 0.14, -0.7, 8, 1.4);
+      } else if (e.role === 'driver') {
+        c.fillStyle = '#25282c'; rr(c, L / 2 - 4, -Wd / 2 + 1, 4, Wd - 2, 1.5); c.fill();
+        c.fillStyle = '#f4d35e'; c.fillRect(-L * 0.12, -Wd / 2 + 6, 3, 2); c.fillRect(-L * 0.12, Wd / 2 - 8, 3, 2);
+      } else if (e.role === 'scout') {
+        c.fillStyle = 'rgba(255,255,255,0.9)'; c.fillRect(-L / 2 + 3, -2.5, L - 6, 1.6); c.fillRect(-L / 2 + 3, 0.9, L - 6, 1.6);
+      }
+      // lights
+      c.fillStyle = '#fff3b0'; c.fillRect(L / 2 - 3, -Wd / 2 + 2, 3, 4); c.fillRect(L / 2 - 3, Wd / 2 - 6, 3, 4);
+      c.fillStyle = e.v < -5 ? '#ffd0d0' : '#c4271f'; c.fillRect(-L / 2, -Wd / 2 + 2, 2.5, 4); c.fillRect(-L / 2, Wd / 2 - 6, 2.5, 4);
+    } else {
+      c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(-L * 0.3, -Wd * 0.3, L * 0.5, Wd * 0.6);
+    }
     c.restore();
-    // label + hp
+    if (wreck) return;
     c.textAlign = 'center';
     c.font = 'bold 11px Trebuchet MS'; c.lineWidth = 3; c.strokeStyle = '#000'; c.fillStyle = isMe ? '#fff' : col;
-    c.strokeText(e.name || 'You', e.x, e.y - 26); c.fillText(e.name || 'You', e.x, e.y - 26);
+    c.strokeText(e.name || 'You', e.x, e.y - 27); c.fillText(e.name || 'You', e.x, e.y - 27);
     const hpMax = R.hp;
-    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 16, e.y - 22, 32, 4); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 15, e.y - 21, 30 * Math.max(0, e.hp) / hpMax, 2); }
+    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 17, e.y - 23, 34, 5); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 16, e.y - 22, 32 * Math.max(0, e.hp) / hpMax, 3); }
   }
+
+  // ---------- effects ----------
+  const parts = [], wrecks = [];
+  function explode(x, y) {
+    for (let i = 0; i < 28; i++) { const a = Math.random() * 6.3, sp = 40 + Math.random() * 230, l = 0.4 + Math.random() * 0.6; parts.push({ k: 'fire', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: l, max: l, size: 4 + Math.random() * 8 }); }
+    for (let i = 0; i < 16; i++) { const a = Math.random() * 6.3, sp = 10 + Math.random() * 50, l = 1.2 + Math.random() * 1.2; parts.push({ k: 'smoke', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: l, max: l, size: 7 + Math.random() * 9 }); }
+    if (my && Math.hypot(my.x - x, my.y - y) < 700) shake = Math.max(shake, 0.28);
+  }
+  function spark(x, y) { for (let i = 0; i < 7; i++) { const a = Math.random() * 6.3, sp = 80 + Math.random() * 180; parts.push({ k: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.25, max: 0.25, size: 1.5 }); } }
+  function flash(x, y) { parts.push({ k: 'flash', x, y, vx: 0, vy: 0, life: 0.06, max: 0.06, size: 13 }); }
+  function stepParts(dt) {
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i]; p.life -= dt;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      p.x += p.vx * dt; p.y += p.vy * dt; const d = Math.pow(p.k === 'smoke' ? 0.5 : 0.06, dt); p.vx *= d; p.vy *= d;
+    }
+    for (let i = wrecks.length - 1; i >= 0; i--) {
+      const w = wrecks[i]; if (performance.now() - w.t > 9000) { wrecks.splice(i, 1); continue; }
+      if (Math.random() < dt * 8) parts.push({ k: 'smoke', x: w.x + (Math.random() - 0.5) * 14, y: w.y + (Math.random() - 0.5) * 10, vx: (Math.random() - 0.5) * 12, vy: -14, life: 1.1, max: 1.1, size: 6 });
+      if (Math.random() < dt * 5) parts.push({ k: 'fire', x: w.x + (Math.random() - 0.5) * 16, y: w.y + (Math.random() - 0.5) * 10, vx: 0, vy: -20, life: 0.35, max: 0.35, size: 5 });
+    }
+  }
+  function drawParts(c) {
+    for (const p of parts) {
+      const k = Math.max(0, p.life / p.max);
+      if (p.k === 'fire') { c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,${Math.floor(70 + 160 * k)},${Math.floor(30 * k)},${0.9 * k})`; c.beginPath(); c.arc(p.x, p.y, p.size * (1.3 - k * 0.5), 0, 6.3); c.fill(); c.globalCompositeOperation = 'source-over'; }
+      else if (p.k === 'smoke') { c.fillStyle = `rgba(28,28,30,${0.5 * k})`; c.beginPath(); c.arc(p.x, p.y, p.size * (2.2 - k), 0, 6.3); c.fill(); }
+      else if (p.k === 'spark') { c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,220,120,${k})`; c.fillRect(p.x - 1, p.y - 1, 2.5, 2.5); c.globalCompositeOperation = 'source-over'; }
+      else if (p.k === 'flash') { c.globalCompositeOperation = 'lighter'; c.fillStyle = 'rgba(255,240,170,0.9)'; c.beginPath(); c.arc(p.x, p.y, p.size * k + 4, 0, 6.3); c.fill(); c.globalCompositeOperation = 'source-over'; }
+    }
+  }
+  function drawHeadlights(c, e) {
+    const len = 170 + Math.max(0, e.v || 0) * 0.15;
+    c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.globalCompositeOperation = 'lighter';
+    const g = c.createRadialGradient(18, 0, 4, 18 + len * 0.5, 0, len);
+    g.addColorStop(0, 'rgba(255,244,190,0.20)'); g.addColorStop(1, 'rgba(255,244,190,0)');
+    c.fillStyle = g; c.beginPath(); c.moveTo(16, -5); c.lineTo(16 + len, -len * 0.38); c.lineTo(16 + len, len * 0.38); c.lineTo(16, 5); c.closePath(); c.fill();
+    c.restore();
+  }
+  let prevBullets = new Map();
 
   const PING_COL = ['#4fc3f7', '#ff5252', '#ffd54f'];
   function drawPings(c, now) {
@@ -424,16 +554,34 @@
       ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - b[2] * 0.03, by - b[3] * 0.03); ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.fillRect(bx - 1.5, by - 1.5, 3, 3);
     }
-    // cars
+    // animated water shimmer
+    {
+      const tx0 = Math.max(0, Math.floor((camX - vw / 2) / TILE)), tx1 = Math.min(W - 1, Math.ceil((camX + vw / 2) / TILE));
+      const ty0 = Math.max(0, Math.floor((camY - vh / 2) / TILE)), ty1 = Math.min(H - 1, Math.ceil((camY + vh / 2) / TILE));
+      ctx.fillStyle = '#fff';
+      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        if (map[ty * W + tx] !== T.WATER) continue;
+        const hh = Common.hash(tx, ty, 21); if (hh < 0.45) continue;
+        const ph = now / 700 + tx * 0.9 + ty * 1.7;
+        ctx.globalAlpha = 0.07 + 0.09 * (0.5 + 0.5 * Math.sin(ph));
+        ctx.fillRect(tx * TILE + 4 + Math.sin(ph * 0.7) * 5 + hh * 8, ty * TILE + 6 + hh * 18, 10 + hh * 8, 2);
+      }
+      ctx.globalAlpha = 1;
+    }
+    // headlights, wrecks, cars, effects
+    for (const o of others.values()) if (o.alive) drawHeadlights(ctx, o);
+    if (my.alive) drawHeadlights(ctx, my);
+    for (const w of wrecks) drawCar(ctx, w, false, true);
     for (const o of others.values()) if (o.alive) drawCar(ctx, o, false);
     if (my.alive) drawCar(ctx, { ...my, name: $('name').value }, true);
+    stepParts(dt); drawParts(ctx);
     drawPings(ctx, now);
 
     // dim memory + fog
     // explored areas stay fully lit; only never-seen tiles are black
     ctx.setTransform(s, 0, 0, s, (innerWidth / 2 - camX * zoom + sx) * dpr, (innerHeight / 2 - camY * zoom + sy) * dpr);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(fogC, 0, 0, W * TILE, H * TILE);
+    ctx.drawImage(fogB, 0, 0, W * TILE, H * TILE);
     // death overlay
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (!my.alive) {
