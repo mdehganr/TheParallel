@@ -118,15 +118,23 @@ class Room {
         this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 1.2, id: (this.bid = (this.bid || 0) + 1) });
       }
     }
+    this.fx = this.fx || [];
     this.bullets = this.bullets.filter((b) => {
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
-      if (b.life <= 0 || C.hitsSolid(b.x, b.y, 2)) return false;
+      if (b.life <= 0) return false;
+      if (C.hitsSolid(b.x, b.y, 2)) { this.fx.push([Math.round(b.x), Math.round(b.y), 0]); return false; }
       for (const p of players) {
         if (!p.alive || p.co === b.co) continue;
         const dx = p.x - b.x, dy = p.y - b.y, r = C.ROLES[p.role].r + 3;
         if (dx * dx + dy * dy < r * r) {
-          p.hp -= 10;
+          this.fx.push([Math.round(b.x), Math.round(b.y), 1]);
+          p.hp -= 18;
           if (p.hp <= 0) this.kill(p, b.name, b.co);
+          // splash damage to other enemies close to the blast
+          for (const q of players) {
+            if (q === p || !q.alive || q.co === b.co) continue;
+            if ((q.x - b.x) ** 2 + (q.y - b.y) ** 2 < 140 * 140) { q.hp -= 8; if (q.hp <= 0) this.kill(q, b.name, b.co); }
+          }
           return false;
         }
       }
@@ -248,9 +256,10 @@ class Room {
         const known = h.owner === p.co || t.explored[Math.floor(h.y / C.TILE) * C.W + Math.floor(h.x / C.TILE)];
         if (known) hqs.push([h.i, h.owner, Math.round(h.prog), h.by]);
       }
-      this.send(p, { t: 's', p: ps, b: bs, h: hqs, e: t.fresh, rs: p.alive ? 0 : Math.ceil(p.respawn) });
+      this.send(p, { t: 's', p: ps, b: bs, h: hqs, e: t.fresh, x: (this.fx || []).filter((f) => this.visibleTo(p.co, f[0], f[1])), rs: p.alive ? 0 : Math.ceil(p.respawn) });
     }
     for (const t of this.teams) t.fresh = [];
+    this.fx = [];
   }
 }
 

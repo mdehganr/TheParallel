@@ -141,7 +141,7 @@
     for (const id of [...others.keys()]) if (!seen.has(id)) others.delete(id);
     const nowT = performance.now(), cur = new Map();
     for (const b of m.b) cur.set(b[5], b);
-    for (const [id, b] of prevBullets) if (!cur.has(id)) { const dt = (nowT - bulletsAt) / 1000; spark(b[0] + b[2] * Math.min(dt, 0.06), b[1] + b[3] * Math.min(dt, 0.06)); }
+    for (const f of (m.x || [])) explode(f[0], f[1], f[2] ? 0.75 : 0.5);
     for (const [id, b] of cur) if (!prevBullets.has(id)) flash(b[0], b[1]);
     prevBullets = cur;
     bullets = m.b; bulletsAt = nowT;
@@ -423,10 +423,16 @@
 
   // ---------- effects ----------
   const parts = [], wrecks = [];
-  function explode(x, y) {
-    for (let i = 0; i < 28; i++) { const a = Math.random() * 6.3, sp = 40 + Math.random() * 230, l = 0.4 + Math.random() * 0.6; parts.push({ k: 'fire', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: l, max: l, size: 4 + Math.random() * 8 }); }
-    for (let i = 0; i < 16; i++) { const a = Math.random() * 6.3, sp = 10 + Math.random() * 50, l = 1.2 + Math.random() * 1.2; parts.push({ k: 'smoke', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: l, max: l, size: 7 + Math.random() * 9 }); }
-    if (my && Math.hypot(my.x - x, my.y - y) < 700) shake = Math.max(shake, 0.28);
+  const scorch = [];
+  function explode(x, y, sc = 1) {
+    const nf = Math.round(28 * sc), ns = Math.round(16 * sc);
+    for (let i = 0; i < nf; i++) { const a = Math.random() * 6.3, sp = (40 + Math.random() * 230) * (0.6 + sc * 0.4), l = 0.35 + Math.random() * 0.6; parts.push({ k: 'fire', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: l, max: l, size: (4 + Math.random() * 8) * (0.7 + sc * 0.5) }); }
+    for (let i = 0; i < ns; i++) { const a = Math.random() * 6.3, sp = 10 + Math.random() * 50, l = 1.0 + Math.random() * 1.2; parts.push({ k: 'smoke', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 10, life: l, max: l, size: (7 + Math.random() * 9) * (0.7 + sc * 0.5) }); }
+    parts.push({ k: 'blast', x, y, vx: 0, vy: 0, life: 0.28, max: 0.28, size: 70 * sc + 20 });
+    spark(x, y);
+    scorch.push({ x, y, r: 26 * sc + 10, t: performance.now() });
+    if (scorch.length > 60) scorch.shift();
+    if (my && Math.hypot(my.x - x, my.y - y) < 900) shake = Math.max(shake, 0.1 + 0.18 * sc);
   }
   function spark(x, y) { for (let i = 0; i < 7; i++) { const a = Math.random() * 6.3, sp = 80 + Math.random() * 180; parts.push({ k: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.25, max: 0.25, size: 1.5 }); } }
   function flash(x, y) { parts.push({ k: 'flash', x, y, vx: 0, vy: 0, life: 0.06, max: 0.06, size: 13 }); }
@@ -448,6 +454,7 @@
       if (p.k === 'fire') { c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,${Math.floor(70 + 160 * k)},${Math.floor(30 * k)},${0.9 * k})`; c.beginPath(); c.arc(p.x, p.y, p.size * (1.3 - k * 0.5), 0, 6.3); c.fill(); c.globalCompositeOperation = 'source-over'; }
       else if (p.k === 'smoke') { c.fillStyle = `rgba(28,28,30,${0.5 * k})`; c.beginPath(); c.arc(p.x, p.y, p.size * (2.2 - k), 0, 6.3); c.fill(); }
       else if (p.k === 'spark') { c.globalCompositeOperation = 'lighter'; c.fillStyle = `rgba(255,220,120,${k})`; c.fillRect(p.x - 1, p.y - 1, 2.5, 2.5); c.globalCompositeOperation = 'source-over'; }
+      else if (p.k === 'blast') { c.globalCompositeOperation = 'lighter'; const rr2 = p.size * (1.15 - k * 0.9); const gg = c.createRadialGradient(p.x, p.y, 0, p.x, p.y, rr2); gg.addColorStop(0, `rgba(255,250,200,${0.9 * k})`); gg.addColorStop(0.5, `rgba(255,150,40,${0.6 * k})`); gg.addColorStop(1, 'rgba(255,60,0,0)'); c.fillStyle = gg; c.beginPath(); c.arc(p.x, p.y, rr2, 0, 6.3); c.fill(); c.globalCompositeOperation = 'source-over'; }
       else if (p.k === 'flash') { c.globalCompositeOperation = 'lighter'; c.fillStyle = 'rgba(255,240,170,0.9)'; c.beginPath(); c.arc(p.x, p.y, p.size * k + 4, 0, 6.3); c.fill(); c.globalCompositeOperation = 'source-over'; }
     }
   }
@@ -561,13 +568,27 @@
     }
     // HQ overlays (known only)
     for (const h of hqState) drawHQ(ctx, h[0], h[1], h[2], h[3]);
+    // scorch marks left by explosions
+    for (let i = scorch.length - 1; i >= 0; i--) {
+      const m = scorch[i], age = (now - m.t) / 1000;
+      if (age > 12) { scorch.splice(i, 1); continue; }
+      const gg = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r);
+      gg.addColorStop(0, `rgba(10,8,6,${0.5 * (1 - age / 12)})`); gg.addColorStop(1, 'rgba(10,8,6,0)');
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, 6.3); ctx.fill();
+    }
     // bullets
     const bdt = (now - bulletsAt) / 1000;
     for (const b of bullets) {
       const bx = b[0] + b[2] * bdt, by = b[1] + b[3] * bdt;
-      ctx.strokeStyle = COMPANIES[b[4]].color; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - b[2] * 0.03, by - b[3] * 0.03); ctx.stroke();
-      ctx.fillStyle = '#fff'; ctx.fillRect(bx - 1.5, by - 1.5, 3, 3);
+      const sp = Math.hypot(b[2], b[3]) || 1, ux = b[2] / sp, uy = b[3] / sp;
+      ctx.globalCompositeOperation = 'lighter';
+      const tr = ctx.createLinearGradient(bx, by, bx - ux * 70, by - uy * 70);
+      tr.addColorStop(0, 'rgba(255,200,90,0.9)'); tr.addColorStop(1, 'rgba(255,90,0,0)');
+      ctx.strokeStyle = tr; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - ux * 70, by - uy * 70); ctx.stroke();
+      const gl = ctx.createRadialGradient(bx, by, 0, bx, by, 16); gl.addColorStop(0, 'rgba(255,255,220,1)'); gl.addColorStop(1, 'rgba(255,170,60,0)');
+      ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(bx, by, 16, 0, 6.3); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = COMPANIES[b[4]].color; ctx.beginPath(); ctx.arc(bx, by, 3, 0, 6.3); ctx.fill();
     }
     // animated water shimmer
     {
