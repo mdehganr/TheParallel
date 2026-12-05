@@ -28,3 +28,10 @@ Works on desktop (WASD / arrows, Space, 1-2-3 pings, Enter chat) and iPad (on-sc
 - `shared/common.js` constants, deterministic Kelowna tile map, car physics (used by server and client)
 - `server/index.js` rooms, vision filtering, combat, capture, WebSocket + static server
 - `public/` canvas client
+
+## Deploy
+
+Needs a host that supports long-lived WebSockets (not static hosting).
+- **Render**: New > Blueprint > pick this repo (`render.yaml` is included). Free plan sleeps when idle.
+- **Anywhere else**: `Dockerfile` included; the server reads `PORT`.
+Then share `https://<your-url>/?room=<team-room-name>`.
