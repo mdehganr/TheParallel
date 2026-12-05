@@ -1,5 +1,6 @@
 'use strict';
 const http = require('http');
+const zlib = require('zlib');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
@@ -51,9 +52,13 @@ class Room {
   spawn(p, silent) {
     const mine = this.hqs.filter((h) => h.owner === p.co);
     const h = mine[Math.floor(Math.random() * mine.length)] || this.hqs[0];
-    const ang = Math.random() * Math.PI * 2;
     const R = C.ROLES[p.role];
-    p.x = h.x + Math.cos(ang) * 112; p.y = h.y + Math.sin(ang) * 112; p.a = ang; p.v = 0;
+    let ang = 0;
+    for (let tries = 0; tries < 24; tries++) {
+      ang = Math.random() * Math.PI * 2;
+      if (!C.hitsSolid(h.x + Math.cos(ang) * 104, h.y + Math.sin(ang) * 104, R.r + 3)) break;
+    }
+    p.x = h.x + Math.cos(ang) * 104; p.y = h.y + Math.sin(ang) * 104; p.a = ang; p.v = 0;
     p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false;
     this.send(p, { t: 'spawn', x: p.x, y: p.y, a: p.a, co: p.co });
   }
@@ -249,6 +254,7 @@ class Room {
   }
 }
 
+const gzCache = new Map();
 const rooms = new Map();
 const cleanRoom = (s) => String(s || 'main').toLowerCase().replace(/[^a-z0-9\-]/g, '').slice(0, 20) || 'main';
 
@@ -265,8 +271,13 @@ const server = http.createServer((req, res) => {
   if (!file.startsWith(ROOT) || rel.includes('..')) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
+    const h = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
+    if (/gzip/.test(req.headers['accept-encoding'] || '') && data.length > 2048) {
+      h['Content-Encoding'] = 'gzip';
+      if (!gzCache.has(file) || gzCache.get(file).m !== data.length) gzCache.set(file, { m: data.length, z: zlib.gzipSync(data) });
+      res.writeHead(200, h); return res.end(gzCache.get(file).z);
+    }
+    res.writeHead(200, h); res.end(data);
   });
 });
 

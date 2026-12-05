@@ -38,11 +38,17 @@
   }
 
   // Map comes from shared/kelowna.json, built from OpenStreetMap by tools/build-map.js
-  let MAP = null;
+  let MAP = null, FINE = null, SUB = 1;
+  function unpack(b64) {
+    const bytes = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(b64, 'base64')) : Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+    return unpackBits(bytes, W * SUB * H * SUB);
+  }
   function loadMap(meta) {
     if (meta.W !== W || meta.H !== H) throw new Error('map size mismatch');
     const bin = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(meta.tiles, 'base64')) : Uint8Array.from(atob(meta.tiles), (ch) => ch.charCodeAt(0));
     MAP = bin;
+    SUB = meta.sub || 1;
+    FINE = meta.fine ? unpack(meta.fine) : null;
     meta.hqs.forEach((h, i) => { COMPANIES[i].hq = h; });
     LANDMARKS.length = 0;
     meta.landmarks.forEach((l) => LANDMARKS.push(l));
@@ -59,14 +65,27 @@
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return T.BLDG;
     return buildMap()[ty * W + tx];
   }
+  // Solid = trees (per tile) and water/buildings (fine grid, 1/SUB tile cells), or off the map
   function hitsSolid(px, py, r) {
     const g = buildMap();
     const x0 = Math.floor((px - r) / TILE), x1 = Math.floor((px + r) / TILE);
     const y0 = Math.floor((py - r) / TILE), y1 = Math.floor((py + r) / TILE);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-      if (tx < 0 || ty < 0 || tx >= W || ty >= H || solidType(g[ty * W + tx])) {
+      const oob = tx < 0 || ty < 0 || tx >= W || ty >= H;
+      if (oob || g[ty * W + tx] === T.TREE || (!FINE && solidType(g[ty * W + tx]))) {
         const nx = Math.max(tx * TILE, Math.min(px, tx * TILE + TILE));
         const ny = Math.max(ty * TILE, Math.min(py, ty * TILE + TILE));
+        const dx = px - nx, dy = py - ny;
+        if (dx * dx + dy * dy < r * r) return true;
+      }
+    }
+    if (FINE) {
+      const cs = TILE / SUB, FW = W * SUB, FH = H * SUB;
+      const fx0 = Math.max(0, Math.floor((px - r) / cs)), fx1 = Math.min(FW - 1, Math.floor((px + r) / cs));
+      const fy0 = Math.max(0, Math.floor((py - r) / cs)), fy1 = Math.min(FH - 1, Math.floor((py + r) / cs));
+      for (let fy = fy0; fy <= fy1; fy++) for (let fx = fx0; fx <= fx1; fx++) {
+        if (!FINE[fy * FW + fx]) continue;
+        const nx = Math.max(fx * cs, Math.min(px, fx * cs + cs)), ny = Math.max(fy * cs, Math.min(py, fy * cs + cs));
         const dx = px - nx, dy = py - ny;
         if (dx * dx + dy * dy < r * r) return true;
       }
