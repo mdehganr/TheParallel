@@ -38,9 +38,14 @@ Then share `https://<your-url>/?room=<team-room-name>`.
 
 ## Map data
 
-`shared/kelowna.json` (tiles + fine collision grid) and `shared/kelowna-vec.json` (smooth roads, water and building outlines for drawing) are generated from OpenStreetMap by `tools/build-map.js` (about 15 m per tile, 360x360 tiles
+`shared/kelowna.json` (tiles + fine collision grid) and `shared/kelowna-vec.json` (smooth roads, water and building outlines for drawing) are generated from OpenStreetMap by `tools/build-map.js` (15 m per tile, 360x360 tiles
 covering the lake shore, downtown, Pandosy, North End, Knox Mountain's slopes, Mission Creek and Orchard Park).
 To rebuild: `node tools/build-map.js <folder with kelowna_*.geojson>`.
 Westside and the lake bridge are not in the current extract (they lie outside the city boundary), so the bridge stops at the water.
 
 Map data (c) OpenStreetMap contributors, ODbL. https://www.openstreetmap.org/copyright
+
+## Scale
+
+The world is drawn at real scale, about 8 px per metre: a car is ~4.5 m (36 px), residential streets 9 m, collector roads 13 m,
+arterials and Highway 97 22 m. Collision uses the real building and shoreline outlines. Vision, speeds and capture radius are in the same units.

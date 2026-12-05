@@ -12,7 +12,7 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const TICK = 1 / 30;
 const RESPAWN = 6, END_DELAY = 12, CAP_RATE = 3;
 
-C.loadMap(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna.json'), 'utf8')));
+C.loadMap(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna-vec.json'), 'utf8')));
 
 class Room {
   constructor(name) {
@@ -56,9 +56,9 @@ class Room {
     let ang = 0;
     for (let tries = 0; tries < 24; tries++) {
       ang = Math.random() * Math.PI * 2;
-      if (!C.hitsSolid(h.x + Math.cos(ang) * 104, h.y + Math.sin(ang) * 104, R.r + 3)) break;
+      if (!C.hitsSolid(h.x + Math.cos(ang) * C.SPAWN_RADIUS, h.y + Math.sin(ang) * C.SPAWN_RADIUS, R.r + 3)) break;
     }
-    p.x = h.x + Math.cos(ang) * 104; p.y = h.y + Math.sin(ang) * 104; p.a = ang; p.v = 0;
+    p.x = h.x + Math.cos(ang) * C.SPAWN_RADIUS; p.y = h.y + Math.sin(ang) * C.SPAWN_RADIUS; p.a = ang; p.v = 0;
     p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false;
     this.send(p, { t: 'spawn', x: p.x, y: p.y, a: p.a, co: p.co });
   }
@@ -114,8 +114,8 @@ class Room {
       if (p.fire && p.cd <= 0 && !this.ended) {
         const R = C.ROLES[p.role];
         p.cd = R.fire;
-        const sp = 720;
-        this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 0.9, id: (this.bid = (this.bid || 0) + 1) });
+        const sp = 1100;
+        this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 1.2, id: (this.bid = (this.bid || 0) + 1) });
       }
     }
     this.bullets = this.bullets.filter((b) => {
@@ -145,9 +145,9 @@ class Room {
       if (this.pairCd.has(key)) continue;
       const rvx = Math.cos(a.a) * a.v - Math.cos(b.a) * b.v, rvy = Math.sin(a.a) * a.v - Math.sin(b.a) * b.v;
       const rel = Math.hypot(rvx, rvy);
-      if (rel < 130) continue;
+      if (rel < 180) continue;
       this.pairCd.set(key, 0.7);
-      const base = (rel - 100) * 0.13;
+      const base = (rel - 140) * 0.1;
       a.hp -= base * Rb.ram; b.hp -= base * Ra.ram;
       if (b.hp <= 0) this.kill(b, a.name, a.co);
       if (a.hp <= 0) this.kill(a, b.name, b.co);

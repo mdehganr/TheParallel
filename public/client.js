@@ -1,7 +1,7 @@
 'use strict';
 (async function () {
-  Common.loadMap(await (await fetch('/shared/kelowna.json')).json());
   const vec = await (await fetch('/shared/kelowna-vec.json')).json();
+  Common.loadMap(await (await fetch('/shared/kelowna.json')).json(), vec);
   const { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS } = Common;
   const $ = (id) => document.getElementById(id);
   const map = Common.buildMap();
@@ -203,7 +203,7 @@
   function resize() {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr;
-    zoom = Math.max(0.55, Math.min(1.25, Math.min(innerWidth, innerHeight * 1.5) / 900));
+    zoom = Math.max(0.45, Math.min(1.0, Math.min(innerWidth, innerHeight * 1.5) / 1500));
     const nrs = Math.min(1.25, zoom * dpr); if (Math.abs(nrs - RS) > 0.01) { RS = nrs; chunks.clear(); }
   }
   addEventListener('resize', resize); resize();
@@ -212,10 +212,10 @@
   const tileAtG = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? T.BLDG : map[y * W + x]);
 
   // ---------- vector map renderer ----------
-  const CH = 16, CHPX = CH * TILE, PADPX = 16, K = TILE / 10; // vector coords are ints in 1/10 tile
+  const CH = 4, CHPX = CH * TILE, PADPX = 24, K = TILE / 100; // vector coords are ints in 1/100 tile
   const ROOFS = ['#a79f8e', '#8e98a3', '#a9644f', '#7b8fa4', '#b9ae93', '#7e8f76', '#9b7050', '#d0d0cb'];
   const ROOF_STYLE = ['gravel', 'metal', 'tile', 'flat', 'gravel', 'metal', 'tile', 'membrane'];
-  const ROAD_W = [2.0, 2.5, 3.1]; // visual width in tiles per class
+  const ROAD_W = Common.ROAD_PX.map((v) => v / TILE); // visual width in tiles per class (real: 9 / 13 / 22 m)
   const bins = new Map();
   function ringsBox(rings) {
     let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -235,7 +235,7 @@
   vec.lu.forEach((f, i) => binAdd('lu', i, ringsBox(f.r)));
   vec.water.forEach((rings, i) => binAdd('water', i, ringsBox(rings)));
   vec.bld.forEach((rings, i) => { const bb = ringsBox(rings); vec.bbox.bld[i] = bb; binAdd('bld', i, bb); });
-  vec.road.forEach((r, i) => { let L = 0; for (let k = 2; k < r.p.length; k += 2) L += Math.hypot(r.p[k] - r.p[k - 2], r.p[k + 1] - r.p[k - 1]); r.long = L / 10 > 14; binAdd('road', i, ringsBox([r.p])); });
+  vec.road.forEach((r, i) => { let L = 0; for (let k = 2; k < r.p.length; k += 2) L += Math.hypot(r.p[k] - r.p[k - 2], r.p[k + 1] - r.p[k - 1]); r.long = L / 100 > 14; binAdd('road', i, ringsBox([r.p])); });
 
   function pathRings(g, rings) {
     g.beginPath();
@@ -259,9 +259,9 @@
     const tx0 = Math.max(0, Math.floor(X0 / TILE)), tx1 = Math.min(W - 1, Math.floor((X0 + SZ) / TILE));
     const ty0 = Math.max(0, Math.floor(Y0 / TILE)), ty1 = Math.min(H - 1, Math.floor((Y0 + SZ) / TILE));
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-      for (let k = 0; k < 4; k++) {
+      for (let k = 0; k < 14; k++) {
         const a = Common.hash(tx * 13 + k, ty * 3, 6), b = Common.hash(tx * 5, ty * 11 + k, 7);
-        g.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)'; g.fillRect(tx * TILE + a * 28, ty * TILE + b * 28, 4, 2);
+        g.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)'; g.fillRect(tx * TILE + a * (TILE - 10), ty * TILE + b * (TILE - 6), 9, 4);
       }
     }
     // land use
@@ -271,66 +271,68 @@
       g.fillStyle = f.k === 'built' ? '#8f8c87' : f.k === 'forest' ? '#4f7c3a' : '#62904a'; g.fill('evenodd');
     }
     // sidewalks under roads
-    for (const i of bin.road) { const r = vec.road[i]; if (!r.b) strokeRoad(g, r, ROAD_W[r.c] + 1.3, '#a39d8a'); }
+    for (const i of bin.road) { const r = vec.road[i]; if (!r.b) strokeRoad(g, r, ROAD_W[r.c] + 0.4, '#a39d8a'); }
     // water: deep fill, soft shallow rim, foam line
     for (const i of bin.water) {
       const rings = vec.water[i]; pathRings(g, rings); g.fillStyle = '#31618e'; g.fill('evenodd');
       g.save(); pathRings(g, rings); g.clip('evenodd'); g.lineJoin = 'round';
-      g.strokeStyle = 'rgba(120,185,225,0.22)'; g.lineWidth = 64; g.stroke();
-      g.strokeStyle = 'rgba(120,185,225,0.26)'; g.lineWidth = 36; g.stroke();
-      g.strokeStyle = 'rgba(160,210,240,0.30)'; g.lineWidth = 16; g.stroke();
+      g.strokeStyle = 'rgba(120,185,225,0.22)'; g.lineWidth = 300; g.stroke();
+      g.strokeStyle = 'rgba(120,185,225,0.26)'; g.lineWidth = 170; g.stroke();
+      g.strokeStyle = 'rgba(160,210,240,0.30)'; g.lineWidth = 70; g.stroke();
       g.restore();
-      pathRings(g, rings); g.strokeStyle = 'rgba(235,245,255,0.75)'; g.lineWidth = 2.5; g.stroke();
+      pathRings(g, rings); g.strokeStyle = 'rgba(235,245,255,0.75)'; g.lineWidth = 7; g.stroke();
     }
     // road curbs then asphalt (so intersections merge)
     const roads = bin.road.map((i) => vec.road[i]);
-    for (const r of roads) if (!r.b) strokeRoad(g, r, ROAD_W[r.c] + 0.3, '#8a8e93');
+    for (const r of roads) if (!r.b) strokeRoad(g, r, ROAD_W[r.c] + 0.05, '#8a8e93');
     for (const r of roads) if (!r.b) strokeRoad(g, r, ROAD_W[r.c], '#4a4f55');
     g.lineCap = 'butt';
     for (const r of roads) {
       if (r.b || r.c === 0 || !r.long) continue;
-      g.setLineDash(r.c === 2 ? [] : [18, 14]); strokeRoad(g, r, 0.07, 'rgba(235,205,80,0.9)');
+      g.setLineDash(r.c === 2 ? [] : [70, 52]); strokeRoad(g, r, 0.022, 'rgba(235,205,80,0.9)');
     }
     g.setLineDash([]); g.lineCap = 'round';
     // bridges: shadow on water, deck with rails
-    for (const r of roads) if (r.b) { g.save(); g.translate(5, 7); strokeRoad(g, r, ROAD_W[r.c] + 0.6, 'rgba(0,0,0,0.28)'); g.restore(); }
-    for (const r of roads) if (r.b) { g.lineCap = 'butt'; strokeRoad(g, r, ROAD_W[r.c] + 0.55, '#2f2c27'); strokeRoad(g, r, ROAD_W[r.c] + 0.3, '#bdb7aa'); strokeRoad(g, r, ROAD_W[r.c], '#4a4f55'); g.setLineDash(r.c === 2 ? [] : [18, 14]); strokeRoad(g, r, 0.07, 'rgba(235,205,80,0.9)'); g.setLineDash([]); g.lineCap = 'round'; }
+    for (const r of roads) if (r.b) { g.save(); g.translate(14, 20); strokeRoad(g, r, ROAD_W[r.c] + 0.12, 'rgba(0,0,0,0.28)'); g.restore(); }
+    for (const r of roads) if (r.b) { g.lineCap = 'butt'; strokeRoad(g, r, ROAD_W[r.c] + 0.12, '#2f2c27'); strokeRoad(g, r, ROAD_W[r.c] + 0.07, '#bdb7aa'); strokeRoad(g, r, ROAD_W[r.c], '#4a4f55'); g.setLineDash(r.c === 2 ? [] : [70, 52]); strokeRoad(g, r, 0.022, 'rgba(235,205,80,0.9)'); g.setLineDash([]); g.lineCap = 'round'; }
     // buildings: shadow, wall, roof
     g.lineJoin = 'miter';
-    for (const i of bin.bld) { pathRings(g, vec.bld[i]); g.save(); g.translate(6, 7); g.fillStyle = 'rgba(0,0,0,0.30)'; g.fill('evenodd'); g.restore(); }
+    for (const i of bin.bld) { pathRings(g, vec.bld[i]); g.save(); g.translate(16, 19); g.fillStyle = 'rgba(0,0,0,0.30)'; g.fill('evenodd'); g.restore(); }
     for (const i of bin.bld) {
       const rings = vec.bld[i], ri = Math.floor(Common.hash(i, 7, 9) * ROOFS.length), bb = vec.bbox.bld[i];
       const base = ROOFS[ri], bw = bb[2] - bb[0], bh = bb[3] - bb[1];
-      pathRings(g, rings); g.save(); g.translate(3, 4); g.fillStyle = 'rgba(30,26,22,0.88)'; g.fill('evenodd'); g.restore();
+      pathRings(g, rings); g.save(); g.translate(7, 9); g.fillStyle = 'rgba(30,26,22,0.88)'; g.fill('evenodd'); g.restore();
       pathRings(g, rings); g.fillStyle = base; g.fill('evenodd');
-      if (bw > 36 && bh > 36) {
+      if (bw > 90 && bh > 90) {
         g.save(); pathRings(g, rings); g.clip('evenodd');
         const st = ROOF_STYLE[ri];
-        if (st === 'metal') { g.fillStyle = 'rgba(0,0,0,0.14)'; for (let x = Math.ceil(bb[0] / 8) * 8; x < bb[2]; x += 8) g.fillRect(x, bb[1], 2, bh); }
-        else if (st === 'tile') { g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y = Math.ceil(bb[1] / 6) * 6; y < bb[3]; y += 6) g.fillRect(bb[0], y, bw, 1); }
-        else if (st === 'gravel') { for (let k = 0; k < Math.min(60, bw * bh / 500); k++) { const a = Common.hash(i, k, 3), b = Common.hash(k, i, 4); g.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)'; g.fillRect(bb[0] + a * bw, bb[1] + b * bh, 2, 2); } }
+        if (st === 'metal') { g.fillStyle = 'rgba(0,0,0,0.14)'; for (let x = Math.ceil(bb[0] / 20) * 20; x < bb[2]; x += 20) g.fillRect(x, bb[1], 4, bh); }
+        else if (st === 'tile') { g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y = Math.ceil(bb[1] / 15) * 15; y < bb[3]; y += 15) g.fillRect(bb[0], y, bw, 2); }
+        else if (st === 'gravel') { for (let k = 0; k < Math.min(120, bw * bh / 1800); k++) { const a = Common.hash(i, k, 3), b = Common.hash(k, i, 4); g.fillStyle = a > 0.5 ? 'rgba(255,255,255,0.14)' : 'rgba(0,0,0,0.12)'; g.fillRect(bb[0] + a * bw, bb[1] + b * bh, 5, 5); } }
         else { g.fillStyle = 'rgba(255,255,255,0.07)'; g.fillRect(bb[0], bb[1], bw, bh / 2); }
         g.restore();
-        if (bw > 60 && bh > 60) {
-          const n = Math.min(3, Math.floor(bw * bh / 9000) + 1);
+        if (bw > 150 && bh > 150) {
+          const n = Math.min(4, Math.floor(bw * bh / 40000) + 1);
           for (let k = 0; k < n; k++) {
-            const ux = bb[0] + 14 + Common.hash(i, k, 5) * (bw - 38), uy = bb[1] + 14 + Common.hash(k, i, 6) * (bh - 38);
-            g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(ux + 2, uy + 2, 14, 14); g.fillStyle = '#cfd2d6'; g.fillRect(ux, uy, 14, 14); g.fillStyle = '#9aa0a6'; g.fillRect(ux + 2, uy + 2, 10, 10); g.fillStyle = '#2d3238'; g.beginPath(); g.arc(ux + 7, uy + 7, 3.5, 0, 6.3); g.fill();
+            const ux = bb[0] + 30 + Common.hash(i, k, 5) * (bw - 100), uy = bb[1] + 30 + Common.hash(k, i, 6) * (bh - 100);
+            g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(ux + 5, uy + 6, 40, 40); g.fillStyle = '#cfd2d6'; g.fillRect(ux, uy, 40, 40); g.fillStyle = '#9aa0a6'; g.fillRect(ux + 5, uy + 5, 30, 30); g.fillStyle = '#2d3238'; g.beginPath(); g.arc(ux + 20, uy + 20, 10, 0, 6.3); g.fill();
           }
         }
       }
-      pathRings(g, rings); g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 1; g.stroke();
-      g.save(); g.translate(-0.7, -0.7); pathRings(g, rings); g.strokeStyle = 'rgba(255,255,255,0.28)'; g.lineWidth = 1; g.stroke(); g.restore();
+      pathRings(g, rings); g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 2; g.stroke();
+      g.save(); g.translate(-1.5, -1.5); pathRings(g, rings); g.strokeStyle = 'rgba(255,255,255,0.28)'; g.lineWidth = 2; g.stroke(); g.restore();
     }
-    // trees (tile based, jittered)
+    // trees (same positions the server uses for collision)
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       if (map[ty * W + tx] !== T.TREE) continue;
-      const jx = tx * TILE + 16 + (Common.hash(tx, ty, 31) - 0.5) * 8, jy = ty * TILE + 16 + (Common.hash(tx, ty, 32) - 0.5) * 8, rad = 12 + Common.hash(tx, ty, 33) * 5;
-      g.fillStyle = 'rgba(0,0,0,0.30)'; g.beginPath(); g.arc(jx + 5, jy + 6, rad, 0, 6.3); g.fill();
-      g.fillStyle = '#244d22'; g.beginPath(); g.arc(jx, jy, rad + 1, 0, 6.3); g.fill();
-      g.fillStyle = '#2f6a2c'; g.beginPath(); g.arc(jx - 1, jy - 1, rad - 2, 0, 6.3); g.fill();
-      g.fillStyle = '#3f8a38'; g.beginPath(); g.arc(jx - 4, jy - 4, rad * 0.5, 0, 6.3); g.fill();
-      g.fillStyle = 'rgba(255,255,255,0.15)'; g.beginPath(); g.arc(jx - 6, jy - 6, 2.5, 0, 6.3); g.fill();
+      for (const t of Common.treesOfTile(tx, ty)) {
+        const jx = t.x, jy = t.y, rad = t.r;
+        g.fillStyle = 'rgba(0,0,0,0.30)'; g.beginPath(); g.arc(jx + 12, jy + 14, rad, 0, 6.3); g.fill();
+        g.fillStyle = '#244d22'; g.beginPath(); g.arc(jx, jy, rad + 2, 0, 6.3); g.fill();
+        g.fillStyle = '#2f6a2c'; g.beginPath(); g.arc(jx - 2, jy - 2, rad - 4, 0, 6.3); g.fill();
+        g.fillStyle = '#3f8a38'; g.beginPath(); g.arc(jx - 8, jy - 8, rad * 0.5, 0, 6.3); g.fill();
+        g.fillStyle = 'rgba(255,255,255,0.15)'; g.beginPath(); g.arc(jx - 12, jy - 12, 5, 0, 6.3); g.fill();
+      }
     }
     return cv;
   }
@@ -340,7 +342,7 @@
     if (c) { chunks.delete(k); chunks.set(k, c); return c; }
     c = renderChunk(cx, cy);
     chunks.set(k, c);
-    if (chunks.size > 42) chunks.delete(chunks.keys().next().value);
+    if (chunks.size > 70) chunks.delete(chunks.keys().next().value);
     return c;
   }
 
@@ -349,18 +351,18 @@
     const col = COMPANIES[owner].color;
     const x = (g.x0 + 2) * TILE, y = (g.y0 + 2) * TILE, s = 4 * TILE;
     c.fillStyle = '#8f8c87'; c.fillRect(g.x0 * TILE, g.y0 * TILE, 8 * TILE, 8 * TILE);
-    c.fillStyle = 'rgba(255,255,255,0.5)'; for (let k = 8; k < 8 * TILE - 8; k += 22) { c.fillRect(g.x0 * TILE + k, g.y0 * TILE + 14, 2, 22); c.fillRect(g.x0 * TILE + k, g.y0 * TILE + 8 * TILE - 36, 2, 22); }
+    c.fillStyle = 'rgba(255,255,255,0.5)'; for (let k = 24; k < 8 * TILE - 24; k += 64) { c.fillRect(g.x0 * TILE + k, g.y0 * TILE + 40, 5, 90); c.fillRect(g.x0 * TILE + k, g.y0 * TILE + 8 * TILE - 130, 5, 90); }
     c.fillStyle = col; c.globalAlpha = 0.22; c.fillRect(g.x0 * TILE, g.y0 * TILE, 8 * TILE, 8 * TILE); c.globalAlpha = 1;
-    c.strokeStyle = col; c.lineWidth = 3; c.setLineDash([14, 10]); c.strokeRect(g.x0 * TILE + 2, g.y0 * TILE + 2, 8 * TILE - 4, 8 * TILE - 4); c.setLineDash([]);
+    c.strokeStyle = col; c.lineWidth = 9; c.setLineDash([50, 34]); c.strokeRect(g.x0 * TILE + 6, g.y0 * TILE + 6, 8 * TILE - 12, 8 * TILE - 12); c.setLineDash([]);
     c.fillStyle = '#2b2f36'; c.fillRect(x, y, s, s);
-    c.fillStyle = col; c.fillRect(x + 6, y + 6, s - 12, s - 12);
-    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x + 6, y + s - 14, s - 12, 8);
-    c.fillStyle = '#fff'; c.font = 'bold 15px Trebuchet MS'; c.textAlign = 'center';
-    c.fillText(COMPANIES[owner].name.toUpperCase(), g.cx, g.cy + 5);
-    c.beginPath(); c.arc(g.cx, g.cy, Common.CAPTURE_RADIUS, 0, 6.3); c.strokeStyle = 'rgba(255,255,255,0.25)'; c.lineWidth = 2; c.stroke();
+    c.fillStyle = col; c.fillRect(x + 16, y + 16, s - 32, s - 32);
+    c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x + 16, y + s - 40, s - 32, 22);
+    c.fillStyle = '#fff'; c.font = 'bold 40px Trebuchet MS'; c.textAlign = 'center';
+    c.fillText(COMPANIES[owner].name.toUpperCase(), g.cx, g.cy + 14);
+    c.beginPath(); c.arc(g.cx, g.cy, Common.CAPTURE_RADIUS, 0, 6.3); c.strokeStyle = 'rgba(255,255,255,0.3)'; c.lineWidth = 5; c.stroke();
     if (prog > 0) {
       c.beginPath(); c.arc(g.cx, g.cy, Common.CAPTURE_RADIUS, -Math.PI / 2, -Math.PI / 2 + (prog / 100) * Math.PI * 2);
-      c.strokeStyle = byCo >= 0 ? COMPANIES[byCo].color : '#ffd54f'; c.lineWidth = 7; c.stroke();
+      c.strokeStyle = byCo >= 0 ? COMPANIES[byCo].color : '#ffd54f'; c.lineWidth = 18; c.stroke();
     }
   }
 
@@ -450,7 +452,7 @@
     }
   }
   function drawHeadlights(c, e) {
-    const len = 170 + Math.max(0, e.v || 0) * 0.15;
+    const len = 300 + Math.max(0, e.v || 0) * 0.25;
     c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.globalCompositeOperation = 'lighter';
     const g = c.createRadialGradient(18, 0, 4, 18 + len * 0.5, 0, len);
     g.addColorStop(0, 'rgba(255,244,190,0.20)'); g.addColorStop(1, 'rgba(255,244,190,0)');
@@ -577,7 +579,7 @@
         const hh = Common.hash(tx, ty, 21); if (hh < 0.45) continue;
         const ph = now / 700 + tx * 0.9 + ty * 1.7;
         ctx.globalAlpha = 0.07 + 0.09 * (0.5 + 0.5 * Math.sin(ph));
-        ctx.fillRect(tx * TILE + 4 + Math.sin(ph * 0.7) * 5 + hh * 8, ty * TILE + 6 + hh * 18, 10 + hh * 8, 2);
+        for (let q = 0; q < 3; q++) ctx.fillRect(tx * TILE + 10 + q * 30 + Math.sin(ph * 0.7 + q) * 14 + hh * 20, ty * TILE + 14 + ((hh * 77 + q * 41) % 90), 28 + hh * 24, 4);
       }
       ctx.globalAlpha = 1;
     }

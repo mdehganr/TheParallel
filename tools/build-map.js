@@ -49,7 +49,7 @@ function fillRings(rings0, cb, sc = 1) {
     }
   }
 }
-// Douglas-Peucker simplification (tile units) + quantise to 1/10 tile ints
+// Douglas-Peucker simplification (tile units) + quantise to 1/100 tile ints
 function simplify(pts, tol) {
   if (pts.length < 3) return pts;
   const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
@@ -66,11 +66,8 @@ function simplify(pts, tol) {
   }
   return pts.filter((_, k) => keep[k]);
 }
-const flat = (pts) => { const o = []; for (const p of pts) o.push(Math.round(p[0] * 10), Math.round(p[1] * 10)); return o; };
+const flat = (pts) => { const o = []; for (const p of pts) o.push(Math.round(p[0] * 100), Math.round(p[1] * 100)); return o; };
 const ringVec = (ring, tol) => flat(simplify(ring, tol));
-const SUB = 4; // collision cells per tile side
-const FW = W * SUB, FH = H * SUB;
-const fine = new Uint8Array(FW * FH); // 1 = solid (water / building)
 const vec = { lu: [], water: [], bld: [], road: [] };
 function bboxOf(rings) {
   let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
@@ -124,7 +121,6 @@ for (const f of load('kelowna_water.geojson')) {
     const rings = poly.map(toTile);
     if (!inWin(bboxOf(rings), 0)) continue;
     fillRings(rings, (x, y) => { water[y * W + x] = 1; g[y * W + x] = T.WATER; });
-    fillRings(rings, (x, y) => { fine[y * FW + x] = 1; }, SUB);
     vec.water.push(rings.map((r) => ringVec(r, 0.15)));
     stats.water = (stats.water || 0) + 1;
   }
@@ -143,7 +139,6 @@ for (const f of load('kelowna_buildings.geojson')) {
     if (area < 60) continue;
     nb++;
     vec.bld.push(rings.map((r) => ringVec(r, 0.08)));
-    fillRings(rings, (x, y) => { fine[y * FW + x] = 1; }, SUB);
     fillRings(rings, (x, y) => { if (!water[y * W + x]) g[y * W + x] = T.BLDG; });
     const cx = Math.floor((bb[0] + bb[2]) / 2), cy = Math.floor((bb[1] + bb[3]) / 2);
     if (cx >= 0 && cy >= 0 && cx < W && cy < H && !water[cy * W + cx] && area < 400) g[cy * W + cx] = T.BLDG;
@@ -180,15 +175,7 @@ for (const f of roads) {
   vec.road.push({ c: cls, b: bridge ? 1 : 0, p: flat(simplify(pts, 0.1)) });
   for (let i = 0; i + 1 < pts.length; i++) {
     const a = pts[i], b = pts[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.max(1, Math.ceil(len / 0.35));
-    for (let s = 0; s <= steps; s++) {
-      const sx = a[0] + ((b[0] - a[0]) * s) / steps, sy = a[1] + ((b[1] - a[1]) * s) / steps;
-      stamp(sx, sy, r, bridge);
-      if (bridge) for (let fy2 = Math.floor((sy - r) * SUB); fy2 <= Math.ceil((sy + r) * SUB); fy2++) for (let fx2 = Math.floor((sx - r) * SUB); fx2 <= Math.ceil((sx + r) * SUB); fx2++) {
-        if (fx2 < 0 || fy2 < 0 || fx2 >= FW || fy2 >= FH) continue;
-        const dx = (fx2 + 0.5) / SUB - sx, dy = (fy2 + 0.5) / SUB - sy;
-        if (dx * dx + dy * dy <= r * r) fine[fy2 * FW + fx2] = 0;
-      }
-    }
+    for (let s = 0; s <= steps; s++) stamp(a[0] + ((b[0] - a[0]) * s) / steps, a[1] + ((b[1] - a[1]) * s) / steps, r, bridge);
   }
 }
 stats.roads = nr;
@@ -258,12 +245,19 @@ hqs.forEach(([cx, cy]) => {
   for (let y = cy - 4; y < cy + 4; y++) for (let x = cx - 4; x < cx + 4; x++) {
     const inner = x >= cx - 2 && x < cx + 2 && y >= cy - 2 && y < cy + 2;
     set(x, y, inner ? T.BLDG : T.PLAZA);
-    for (let sy = 0; sy < SUB; sy++) for (let sx = 0; sx < SUB; sx++) fine[(y * SUB + sy) * FW + x * SUB + sx] = inner ? 1 : 0;
   }
 });
 
+// vector layer: clear compounds and add each HQ building as a solid footprint
+{
+  const inside = (ring, cx, cy) => { let sx = 0, sy = 0; for (let i = 0; i < ring.length; i += 2) { sx += ring[i]; sy += ring[i + 1]; } const n = ring.length / 2; const mx = sx / n / 100, my = sy / n / 100; return mx >= cx - 4 && mx < cx + 4 && my >= cy - 4 && my < cy + 4; };
+  vec.bld = vec.bld.filter((rings) => !hqs.some(([cx, cy]) => inside(rings[0], cx, cy)));
+  vec.road = vec.road.filter((r) => !hqs.some(([cx, cy]) => inside(r.p, cx, cy) && !r.b));
+  for (const [cx, cy] of hqs) { const x0 = (cx - 2) * 100, x1 = (cx + 2) * 100, y0 = (cy - 2) * 100, y1 = (cy + 2) * 100; vec.bld.push([[x0, y0, x1, y0, x1, y1, x0, y1]]); }
+}
+
 // ---- write ----
-const meta = { W, H, tileMeters: TILE_M, window: { lat0: LAT0, lon0: LON0, dLat, dLon }, hqs, landmarks, tiles: Buffer.from(g).toString('base64'), sub: SUB, fine: Buffer.from(C.packBits(fine)).toString('base64'), attribution: '(c) OpenStreetMap contributors, ODbL' };
+const meta = { W, H, tileMeters: TILE_M, window: { lat0: LAT0, lon0: LON0, dLat, dLon }, hqs, landmarks, tiles: Buffer.from(g).toString('base64'), attribution: '(c) OpenStreetMap contributors, ODbL' };
 fs.writeFileSync(out, JSON.stringify(meta));
 const vecOut = out.replace(/\.json$/, '-vec.json');
 fs.writeFileSync(vecOut, JSON.stringify(vec));

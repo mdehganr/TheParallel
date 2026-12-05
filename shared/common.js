@@ -1,7 +1,8 @@
 // Shared between server (Node) and client (browser): constants, deterministic Kelowna map, car physics.
 (function (root) {
   'use strict';
-  const TILE = 32, W = 360, H = 360;
+  // Real scale: 1 tile = 15 m = 120 px  ->  8 px per metre (a 4.5 m car is ~36 px long).
+  const TILE = 120, W = 360, H = 360;
   const T = { ROAD: 0, WALK: 1, BLDG: 2, WATER: 3, BRIDGE: 4, GRASS: 5, TREE: 6, PLAZA: 7 };
 
   // hq = [tileX, tileY] of the HQ compound centre; filled in from the map file (loadMap)
@@ -12,13 +13,15 @@
     { id: 3, name: 'Hwy 97 Logistics', color: '#ab47bc', hq: [0, 0], where: 'Orchard Park' },
   ];
   const MAX_TEAM = 6;
-  const CAPTURE_RADIUS = 230;
+  const CAPTURE_RADIUS = 650;
+  const ROAD_PX = [72, 104, 176]; // road width in px by class: residential 9 m, collector 13 m, arterial/highway 22 m
+  const SPAWN_RADIUS = 360;
 
   const ROLES = {
-    driver: { name: 'Driver', blurb: 'Armoured. Ramming hurts twice as much.', hp: 150, max: 270, accel: 380, brake: 620, turn: 2.6, vision: 300, ram: 2, cap: 1, r: 17, fire: 0.25, len: 38, wid: 20 },
-    scout: { name: 'Scout', blurb: 'Fast and sees far. Fragile.', hp: 70, max: 350, accel: 460, brake: 640, turn: 3.1, vision: 560, ram: 1, cap: 1, r: 13, fire: 0.3, len: 28, wid: 15 },
-    hacker: { name: 'Hacker', blurb: 'Captures HQs 3x faster.', hp: 100, max: 255, accel: 350, brake: 600, turn: 2.5, vision: 340, ram: 1, cap: 3, r: 16, fire: 0.35, len: 36, wid: 20 },
-    medic: { name: 'Medic', blurb: 'Heals nearby teammates.', hp: 100, max: 270, accel: 380, brake: 620, turn: 2.6, vision: 340, ram: 1, cap: 1, r: 16, fire: 0.4, len: 36, wid: 20, heal: 11, healRadius: 180 },
+    driver: { name: 'Driver', blurb: 'Armoured. Ramming hurts twice as much.', hp: 150, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 880, ram: 2, cap: 1, r: 17, fire: 0.25, len: 38, wid: 20 },
+    scout: { name: 'Scout', blurb: 'Fast and sees far. Fragile.', hp: 70, max: 490, accel: 640, brake: 900, turn: 3.1, vision: 1900, ram: 1, cap: 1, r: 13, fire: 0.3, len: 28, wid: 15 },
+    hacker: { name: 'Hacker', blurb: 'Captures HQs 3x faster.', hp: 100, max: 360, accel: 490, brake: 840, turn: 2.5, vision: 1040, ram: 1, cap: 3, r: 16, fire: 0.35, len: 36, wid: 20 },
+    medic: { name: 'Medic', blurb: 'Heals nearby teammates.', hp: 100, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 1040, ram: 1, cap: 1, r: 16, fire: 0.4, len: 36, wid: 20, heal: 11, healRadius: 520 },
   };
 
   // Rectangles in tile coords (filled from the map file). Discovering any tile inside announces it to the team.
@@ -37,21 +40,16 @@
     return { x0: c.hq[0] - 4, y0: c.hq[1] - 4, cx: c.hq[0] * TILE, cy: c.hq[1] * TILE };
   }
 
-  // Map comes from shared/kelowna.json, built from OpenStreetMap by tools/build-map.js
-  let MAP = null, FINE = null, SUB = 1;
-  function unpack(b64) {
-    const bytes = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(b64, 'base64')) : Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-    return unpackBits(bytes, W * SUB * H * SUB);
-  }
-  function loadMap(meta) {
+  // Map comes from shared/kelowna.json (+ kelowna-vec.json), built from OpenStreetMap by tools/build-map.js
+  let MAP = null, COL = null;
+  const CELL = TILE;
+  function loadMap(meta, vec) {
     if (meta.W !== W || meta.H !== H) throw new Error('map size mismatch');
-    const bin = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(meta.tiles, 'base64')) : Uint8Array.from(atob(meta.tiles), (ch) => ch.charCodeAt(0));
-    MAP = bin;
-    SUB = meta.sub || 1;
-    FINE = meta.fine ? unpack(meta.fine) : null;
+    MAP = typeof Buffer !== 'undefined' ? Uint8Array.from(Buffer.from(meta.tiles, 'base64')) : Uint8Array.from(atob(meta.tiles), (ch) => ch.charCodeAt(0));
     meta.hqs.forEach((h, i) => { COMPANIES[i].hq = h; });
     LANDMARKS.length = 0;
     meta.landmarks.forEach((l) => LANDMARKS.push(l));
+    if (vec) COL = buildCollision(vec);
     return MAP;
   }
   function buildMap() {
@@ -59,38 +57,110 @@
     return MAP;
   }
 
-  const solidType = (t) => t === T.BLDG || t === T.WATER || t === T.TREE;
+  // ---- exact collision against the real building / water outlines ----
+  const KV = TILE / 100; // vector ints are 1/100 tile
+  function toPx(rings) { return rings.map((r) => Float64Array.from(r, (v) => v * KV)); }
+  function boxOf(rings) {
+    let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const r of rings) for (let i = 0; i < r.length; i += 2) { if (r[i] < a) a = r[i]; if (r[i] > c) c = r[i]; if (r[i + 1] < b) b = r[i + 1]; if (r[i + 1] > d) d = r[i + 1]; }
+    return [a, b, c, d];
+  }
+  function reg(grid, i, bb) {
+    for (let cy = Math.floor(bb[1] / CELL); cy <= Math.floor(bb[3] / CELL); cy++) for (let cx = Math.floor(bb[0] / CELL); cx <= Math.floor(bb[2] / CELL); cx++) {
+      const k = cy * 1000 + cx; const a = grid.get(k); if (a) a.push(i); else grid.set(k, [i]);
+    }
+  }
+  function buildCollision(vec) {
+    const col = { bld: [], bgrid: new Map(), water: [], wgrid: new Map(), bigWater: [], bridges: [], rgrid: new Map() };
+    vec.bld.forEach((rings, i) => { const r = toPx(rings); const bb = boxOf(r); col.bld.push({ r, bb }); reg(col.bgrid, i, bb); });
+    vec.water.forEach((rings) => {
+      const r = toPx(rings), bb = boxOf(r), w = { r, bb };
+      if ((bb[2] - bb[0]) * (bb[3] - bb[1]) > 4000 * CELL * CELL / 16) col.bigWater.push(w);
+      else { col.water.push(w); reg(col.wgrid, col.water.length - 1, bb); }
+    });
+    vec.road.forEach((rd) => {
+      if (!rd.b) return;
+      const p = Float64Array.from(rd.p, (v) => v * KV), bb = boxOf([p]);
+      col.bridges.push({ p, hw: ROAD_PX[rd.c] / 2 + 6, bb }); reg(col.rgrid, col.bridges.length - 1, bb);
+    });
+    return col;
+  }
+  function inRings(rings, x, y) {
+    let inside = false;
+    for (const r of rings) for (let i = 0, n = r.length, j = n - 2; i < n; j = i, i += 2) {
+      const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function segDist2(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const qx = ax + t * dx - px, qy = ay + t * dy - py;
+    return qx * qx + qy * qy;
+  }
+  function nearRings(rings, x, y, r) {
+    const r2 = r * r;
+    for (const ring of rings) for (let i = 0, n = ring.length, j = n - 2; i < n; j = i, i += 2) if (segDist2(x, y, ring[j], ring[j + 1], ring[i], ring[i + 1]) < r2) return true;
+    return false;
+  }
+  const boxHit = (bb, x, y, r) => x + r >= bb[0] && x - r <= bb[2] && y + r >= bb[1] && y - r <= bb[3];
+  function onBridge(x, y) {
+    const a = COL.rgrid.get(Math.floor(y / CELL) * 1000 + Math.floor(x / CELL));
+    if (!a) return false;
+    for (const i of a) {
+      const b = COL.bridges[i], hw2 = b.hw * b.hw;
+      for (let k = 2; k < b.p.length; k += 2) if (segDist2(x, y, b.p[k - 2], b.p[k - 1], b.p[k], b.p[k + 1]) < hw2) return true;
+    }
+    return false;
+  }
+  function hitsWater(x, y, r) {
+    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE), g = MAP;
+    let wet = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const X = tx + dx, Y = ty + dy; if (X >= 0 && Y >= 0 && X < W && Y < H && g[Y * W + X] === T.WATER) wet++; }
+    if (wet === 0) {
+      // quick reject only if no polygon outline is near
+    }
+    if (wet === 0 && !COL.water.length) return false;
+    if (wet === 9) return !onBridge(x, y);
+    const test = (w) => boxHit(w.bb, x, y, r) && (inRings(w.r, x, y) || nearRings(w.r, x, y, r));
+    let hit = false;
+    for (const w of COL.bigWater) if (test(w)) { hit = true; break; }
+    if (!hit) {
+      const a = COL.wgrid.get(ty * 1000 + tx);
+      if (a) for (const i of a) if (test(COL.water[i])) { hit = true; break; }
+    }
+    return hit && !onBridge(x, y);
+  }
+  // trees: deterministic per TREE tile, so server and client agree
+  function treesOfTile(tx, ty) {
+    const n = 2 + (hash(tx, ty, 40) > 0.6 ? 1 : 0), out = [];
+    for (let k = 0; k < n; k++) out.push({ x: (tx + 0.15 + 0.7 * hash(tx * 3 + k, ty, 41)) * TILE, y: (ty + 0.15 + 0.7 * hash(tx, ty * 3 + k, 42)) * TILE, r: 26 + hash(tx + k, ty, 43) * 14, trunk: 9 });
+    return out;
+  }
+
   function tileAt(px, py) {
     const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return T.BLDG;
     return buildMap()[ty * W + tx];
   }
-  // Solid = trees (per tile) and water/buildings (fine grid, 1/SUB tile cells), or off the map
   function hitsSolid(px, py, r) {
     const g = buildMap();
-    const x0 = Math.floor((px - r) / TILE), x1 = Math.floor((px + r) / TILE);
-    const y0 = Math.floor((py - r) / TILE), y1 = Math.floor((py + r) / TILE);
+    if (px < r || py < r || px > W * TILE - r || py > H * TILE - r) return true;
+    const x0 = Math.floor((px - r - 20) / TILE), x1 = Math.floor((px + r + 20) / TILE);
+    const y0 = Math.floor((py - r - 20) / TILE), y1 = Math.floor((py + r + 20) / TILE);
     for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-      const oob = tx < 0 || ty < 0 || tx >= W || ty >= H;
-      if (oob || g[ty * W + tx] === T.TREE || (!FINE && solidType(g[ty * W + tx]))) {
-        const nx = Math.max(tx * TILE, Math.min(px, tx * TILE + TILE));
-        const ny = Math.max(ty * TILE, Math.min(py, ty * TILE + TILE));
-        const dx = px - nx, dy = py - ny;
-        if (dx * dx + dy * dy < r * r) return true;
-      }
+      if (tx < 0 || ty < 0 || tx >= W || ty >= H || g[ty * W + tx] !== T.TREE) continue;
+      for (const t of treesOfTile(tx, ty)) { const dx = px - t.x, dy = py - t.y, rr = r + t.trunk; if (dx * dx + dy * dy < rr * rr) return true; }
     }
-    if (FINE) {
-      const cs = TILE / SUB, FW = W * SUB, FH = H * SUB;
-      const fx0 = Math.max(0, Math.floor((px - r) / cs)), fx1 = Math.min(FW - 1, Math.floor((px + r) / cs));
-      const fy0 = Math.max(0, Math.floor((py - r) / cs)), fy1 = Math.min(FH - 1, Math.floor((py + r) / cs));
-      for (let fy = fy0; fy <= fy1; fy++) for (let fx = fx0; fx <= fx1; fx++) {
-        if (!FINE[fy * FW + fx]) continue;
-        const nx = Math.max(fx * cs, Math.min(px, fx * cs + cs)), ny = Math.max(fy * cs, Math.min(py, fy * cs + cs));
-        const dx = px - nx, dy = py - ny;
-        if (dx * dx + dy * dy < r * r) return true;
-      }
+    if (!COL) return false;
+    const cx0 = Math.floor((px - r) / CELL), cx1 = Math.floor((px + r) / CELL), cy0 = Math.floor((py - r) / CELL), cy1 = Math.floor((py + r) / CELL);
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      const a = COL.bgrid.get(cy * 1000 + cx);
+      if (!a) continue;
+      for (const i of a) { const b = COL.bld[i]; if (boxHit(b.bb, px, py, r) && (inRings(b.r, px, py) || nearRings(b.r, px, py, r))) return true; }
     }
-    return false;
+    return hitsWater(px, py, r);
   }
 
   // c: {x,y,a,v}; inp: {th,st} each in [-1,1]
@@ -101,7 +171,7 @@
     else if (inp.th < 0) c.v -= (c.v > 0 ? R.brake : R.accel * 0.6) * -inp.th * dt;
     c.v -= c.v * (inp.th ? 0.35 : 1.4) * dt;
     c.v = Math.max(-max * 0.5, Math.min(max, c.v));
-    const auth = Math.max(-1, Math.min(1, c.v / 110));
+    const auth = Math.max(-1, Math.min(1, c.v / 150));
     c.a += inp.st * R.turn * auth * dt;
     const nx = c.x + Math.cos(c.a) * c.v * dt, ny = c.y + Math.sin(c.a) * c.v * dt;
     if (!hitsSolid(nx, ny, R.r)) { c.x = nx; c.y = ny; }
@@ -121,7 +191,7 @@
     return out;
   }
 
-  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits, solidType };
+  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Common = API;
 })(typeof self !== 'undefined' ? self : this);
