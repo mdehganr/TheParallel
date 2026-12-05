@@ -41,3 +41,7 @@ h3{margin:18px 0 8px;color:#ffd54f;font-size:14px;letter-spacing:2px;text-transf
 #go{margin-top:22px;padding:14px 44px;font-size:20px;font-weight:bold;letter-spacing:3px;background:#d32f2f;color:#fff;border:3px solid #fff;border-radius:4px;cursor:pointer}
 #err{color:#ff8a80;margin-top:10px;min-height:20px}
 #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 58%,rgba(0,0,0,.42) 100%)}
+#stars{position:fixed;left:50%;top:10px;transform:translateX(-50%);font-size:34px;letter-spacing:6px;color:#ffd54f;text-shadow:2px 2px 0 #000,-1px -1px 0 #000;pointer-events:none}
+#siren{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 120px 20px rgba(255,0,0,.55)}
+body.wanted #siren{opacity:1;animation:siren .7s steps(1) infinite}
+@keyframes siren{0%{box-shadow:inset 0 0 140px 30px rgba(255,20,20,.55)}50%{box-shadow:inset 0 0 140px 30px rgba(30,80,255,.55)}}

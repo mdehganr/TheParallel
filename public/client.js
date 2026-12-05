@@ -119,6 +119,8 @@
         break;
       case 'dead': if (my) { my.alive = false; shake = 0.4; explode(my.x, my.y); wrecks.push({ x: my.x, y: my.y, a: my.a, role: my.role, co: my.co, t: performance.now() }); } break;
       case 's': snapshot(m); break;
+      case 'bx': destroyed.add(m.i); Common.setDead(destroyed); invalidateBuilding(m.i); bdmg.delete(m.i); break;
+      case 'bxs': destroyed.clear(); m.l.forEach((i) => destroyed.add(i)); Common.setDead(destroyed); chunks.clear(); bdmg.clear(); npcs.clear(); break;
       case 'ev': addFeed(m.m, m.k); if (m.k === 'big') showBanner(m.m, '#ffd54f', 3500); break;
       case 'chat': addFeed(m.n + ': ' + m.m, 'chat'); break;
       case 'ping': pings.push({ x: m.x, y: m.y, k: m.k, n: m.n, t: performance.now() }); addFeed(`${m.n} pinged: ${['GO HERE', 'ATTACK HERE', 'NEED HELP'][m.k]}`, 'team'); break;
@@ -141,10 +143,31 @@
     for (const id of [...others.keys()]) if (!seen.has(id)) others.delete(id);
     const nowT = performance.now(), cur = new Map();
     for (const b of m.b) cur.set(b[5], b);
-    for (const f of (m.x || [])) explode(f[0], f[1], f[2] ? 0.75 : 0.5);
+    for (const f of (m.x || [])) {
+      if (f[2] === 3) { spark(f[0], f[1]); for (let k = 0; k < 4; k++) parts.push({ k: 'smoke', x: f[0], y: f[1], vx: (Math.random() - 0.5) * 40, vy: (Math.random() - 0.5) * 40, life: 0.8, max: 0.8, size: 6 }); }
+      else if (f[2] === 2) { explode(f[0], f[1], 1.8); for (let k = 0; k < 5; k++) setTimeout(() => explode(f[0] + (Math.random() - 0.5) * 200, f[1] + (Math.random() - 0.5) * 200, 0.9), 120 + k * 110); }
+      else explode(f[0], f[1], f[2] === 1 ? 0.75 : 0.5);
+    }
+    // civilians and police
+    const nseen = new Set();
+    for (const n of (m.n || [])) {
+      const [id, type, x, y, a, hp, variant] = n; nseen.add(id);
+      let o = npcs.get(id); if (!o) { o = { x, y, a }; npcs.set(id, o); }
+      Object.assign(o, { id, type, tx: x, ty: y, ta: a, hp, variant });
+    }
+    for (const id of [...npcs.keys()]) if (!nseen.has(id)) npcs.delete(id);
+    bdmg.clear(); for (const [i, pct] of (m.bd || [])) bdmg.set(i, pct);
+    wanted = m.w || 0;
     for (const [id, b] of cur) if (!prevBullets.has(id)) flash(b[0], b[1]);
     prevBullets = cur;
     bullets = m.b; bulletsAt = nowT;
+    for (const h of m.h) {
+      if (prevOwner[h[0]] !== undefined && prevOwner[h[0]] !== h[1]) {
+        const g = Common.hqGeom(COMPANIES[h[0]]); const t0 = performance.now();
+        for (let k = 0; k < 10; k++) chain.push({ t: t0 + k * 230, x: g.cx + (Math.random() - 0.5) * 460, y: g.cy + (Math.random() - 0.5) * 460, sc: 1.1 + Math.random() * 0.7 });
+      }
+      prevOwner[h[0]] = h[1];
+    }
     hqState = m.h;
     respawnIn = m.rs;
     if (m.e.length) { for (const i of m.e) markExplored(i); refreshFog(); }
@@ -297,8 +320,17 @@
     for (const r of roads) if (r.b) { g.lineCap = 'butt'; strokeRoad(g, r, ROAD_W[r.c] + 0.12, '#2f2c27'); strokeRoad(g, r, ROAD_W[r.c] + 0.07, '#bdb7aa'); strokeRoad(g, r, ROAD_W[r.c], '#4a4f55'); g.setLineDash(r.c === 2 ? [] : [70, 52]); strokeRoad(g, r, 0.022, 'rgba(235,205,80,0.9)'); g.setLineDash([]); g.lineCap = 'round'; }
     // buildings: shadow, wall, roof
     g.lineJoin = 'miter';
-    for (const i of bin.bld) { pathRings(g, vec.bld[i]); g.save(); g.translate(16, 19); g.fillStyle = 'rgba(0,0,0,0.30)'; g.fill('evenodd'); g.restore(); }
     for (const i of bin.bld) {
+      if (!destroyed.has(i)) continue;
+      const rings = vec.bld[i], bb = vec.bbox.bld[i];
+      pathRings(g, rings); g.fillStyle = '#3d3935'; g.fill('evenodd');
+      g.save(); pathRings(g, rings); g.clip('evenodd');
+      for (let k = 0; k < 60; k++) { const a = Common.hash(i, k, 81), b2 = Common.hash(k, i, 82); g.fillStyle = a > 0.55 ? 'rgba(150,140,128,0.5)' : 'rgba(10,8,6,0.55)'; g.fillRect(bb[0] + a * (bb[2] - bb[0]), bb[1] + b2 * (bb[3] - bb[1]), 6 + b2 * 14, 4 + a * 10); }
+      g.restore();
+    }
+    for (const i of bin.bld) { if (destroyed.has(i)) continue; pathRings(g, vec.bld[i]); g.save(); g.translate(16, 19); g.fillStyle = 'rgba(0,0,0,0.30)'; g.fill('evenodd'); g.restore(); }
+    for (const i of bin.bld) {
+      if (destroyed.has(i)) continue;
       const rings = vec.bld[i], ri = Math.floor(Common.hash(i, 7, 9) * ROOFS.length), bb = vec.bbox.bld[i];
       const base = ROOFS[ri], bw = bb[2] - bb[0], bh = bb[3] - bb[1];
       pathRings(g, rings); g.save(); g.translate(7, 9); g.fillStyle = 'rgba(30,26,22,0.88)'; g.fill('evenodd'); g.restore();
@@ -346,7 +378,83 @@
     return c;
   }
 
-  function drawHQ(c, co, owner, prog, byCo) {
+  // ---------- civilians, police, building damage ----------
+  const npcs = new Map(), destroyed = new Set(), bdmg = new Map();
+  let wanted = 0, prevOwner = {};
+  const chain = [];
+  const CIV_COL = [['#c0392b', '#e6685a'], ['#2980b9', '#5aa9dc'], ['#27ae60', '#5fd48c'], ['#e5b61a', '#ffe066'], ['#dfe4e6', '#ffffff'], ['#7f8c8d', '#aab7b8'], ['#8e44ad', '#b57ad0'], ['#d35400', '#f5873a']];
+  const SHIRT = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#ecf0f1', '#9b59b6', '#e67e22', '#34495e'];
+
+  function drawCivCar(c, n) {
+    const L = 34, Wd = 17, pal = CIV_COL[n.variant % 8];
+    c.save(); c.translate(n.x, n.y); c.rotate(n.a);
+    c.save(); c.rotate(-n.a); c.translate(4, 5); c.rotate(n.a); c.fillStyle = 'rgba(0,0,0,0.3)'; rr(c, -L / 2, -Wd / 2, L, Wd, 5); c.fill(); c.restore();
+    c.fillStyle = '#0c0c0c'; for (const wx of [-L * 0.3, L * 0.3]) { c.fillRect(wx - 5, -Wd / 2 - 2, 10, 3.5); c.fillRect(wx - 5, Wd / 2 - 1.5, 10, 3.5); }
+    const gr = c.createLinearGradient(0, -Wd / 2, 0, Wd / 2); gr.addColorStop(0, pal[1]); gr.addColorStop(0.5, pal[0]); gr.addColorStop(1, '#00000055');
+    c.fillStyle = pal[0]; rr(c, -L / 2, -Wd / 2, L, Wd, 5); c.fill(); c.fillStyle = gr; rr(c, -L / 2, -Wd / 2, L, Wd, 5); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.6)'; c.lineWidth = 1; c.stroke();
+    const wg = c.createLinearGradient(0, -Wd / 2, 0, Wd / 2); wg.addColorStop(0, '#6f8ea8'); wg.addColorStop(1, '#16212b');
+    c.fillStyle = wg; rr(c, L * 0.06, -Wd / 2 + 3, L * 0.2, Wd - 6, 2); c.fill(); rr(c, -L * 0.38, -Wd / 2 + 3, L * 0.12, Wd - 6, 2); c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(-L * 0.22, -Wd / 2 + 3.5, L * 0.28, Wd - 7);
+    c.fillStyle = '#fff3b0'; c.fillRect(L / 2 - 2.5, -Wd / 2 + 2, 2.5, 3.5); c.fillRect(L / 2 - 2.5, Wd / 2 - 5.5, 2.5, 3.5);
+    c.fillStyle = '#c4271f'; c.fillRect(-L / 2, -Wd / 2 + 2, 2, 3.5); c.fillRect(-L / 2, Wd / 2 - 5.5, 2, 3.5);
+    c.restore();
+  }
+  function drawCop(c, n, now) {
+    const L = 38, Wd = 20;
+    c.save(); c.translate(n.x, n.y); c.rotate(n.a);
+    c.save(); c.rotate(-n.a); c.translate(5, 6); c.rotate(n.a); c.fillStyle = 'rgba(0,0,0,0.32)'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill(); c.restore();
+    c.fillStyle = '#0c0c0c'; for (const wx of [-L * 0.3, L * 0.3]) { c.fillRect(wx - 5, -Wd / 2 - 2, 10, 4); c.fillRect(wx - 5, Wd / 2 - 2, 10, 4); }
+    c.fillStyle = '#16181c'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill();
+    c.fillStyle = '#f2f2f2'; c.fillRect(-L * 0.28, -Wd / 2 + 1, L * 0.34, Wd - 2);
+    c.strokeStyle = 'rgba(0,0,0,0.7)'; c.lineWidth = 1; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.stroke();
+    const wg = c.createLinearGradient(0, -Wd / 2, 0, Wd / 2); wg.addColorStop(0, '#6f8ea8'); wg.addColorStop(1, '#16212b');
+    c.fillStyle = wg; rr(c, L * 0.1, -Wd / 2 + 3.5, L * 0.18, Wd - 7, 2); c.fill(); rr(c, -L * 0.4, -Wd / 2 + 3.5, L * 0.1, Wd - 7, 2); c.fill();
+    const fl = Math.floor(now / 140) % 2;
+    c.fillStyle = fl ? '#ff2a2a' : '#2a5bff'; c.fillRect(-L * 0.08, -Wd / 2 + 2, 4.5, 7); c.fillStyle = fl ? '#2a5bff' : '#ff2a2a'; c.fillRect(-L * 0.08, Wd / 2 - 9, 4.5, 7);
+    c.fillStyle = '#fff3b0'; c.fillRect(L / 2 - 3, -Wd / 2 + 2, 3, 4); c.fillRect(L / 2 - 3, Wd / 2 - 6, 3, 4);
+    c.restore();
+    c.save(); c.globalCompositeOperation = 'lighter';
+    const gx = n.x - Math.sin(n.a) * 0, gy = n.y;
+    const g1 = c.createRadialGradient(n.x, n.y, 0, n.x, n.y, 85); g1.addColorStop(0, fl ? 'rgba(255,40,40,0.5)' : 'rgba(50,100,255,0.5)'); g1.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g1; c.beginPath(); c.arc(n.x, n.y, 85, 0, 6.3); c.fill(); c.restore();
+  }
+  function drawPed(c, n) {
+    c.save(); c.translate(n.x, n.y); c.rotate(n.a);
+    c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(2, 3, 7, 5, 0, 0, 6.3); c.fill();
+    c.fillStyle = SHIRT[n.variant % 8]; c.beginPath(); c.ellipse(0, 0, 4.5, 8, 0, 0, 6.3); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.5)'; c.lineWidth = 1; c.stroke();
+    c.fillStyle = '#e0b48a'; c.beginPath(); c.arc(1.5, 0, 4, 0, 6.3); c.fill();
+    c.fillStyle = ['#2b1d12', '#5a3a1a', '#b58a3c', '#111'][n.variant % 4]; c.beginPath(); c.arc(0.5, 0, 3.3, 0, 6.3); c.fill();
+    c.restore();
+  }
+  function invalidateBuilding(i) {
+    const bb = vec.bbox.bld[i]; if (!bb) return;
+    for (let cy = Math.max(0, Math.floor((bb[1] - PADPX) / CHPX)); cy <= Math.floor((bb[3] + PADPX) / CHPX); cy++) for (let cx = Math.max(0, Math.floor((bb[0] - PADPX) / CHPX)); cx <= Math.floor((bb[2] + PADPX) / CHPX); cx++) chunks.delete(cy * 100 + cx);
+  }
+  // smoke, fire and small blasts on damaged buildings; HQs break down gradually
+  function damageEffects(dt, now) {
+    const near = (x, y) => Math.abs(x - camX) < 1700 && Math.abs(y - camY) < 1200;
+    for (const [i, pct] of bdmg) {
+      const bb = vec.bbox.bld[i]; if (!bb) continue;
+      const cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2; if (!near(cx, cy)) continue;
+      const f = pct / 100, rp = () => [bb[0] + Math.random() * (bb[2] - bb[0]), bb[1] + Math.random() * (bb[3] - bb[1])];
+      if (Math.random() < dt * (2 + 10 * f)) { const [x, y] = rp(); parts.push({ k: 'smoke', x, y, vx: (Math.random() - 0.3) * 20, vy: -18, life: 1.6, max: 1.6, size: 8 + f * 8 }); }
+      if (pct > 30 && Math.random() < dt * 8 * f) { const [x, y] = rp(); parts.push({ k: 'fire', x, y, vx: 0, vy: -26, life: 0.45, max: 0.45, size: 6 + f * 8 }); }
+      if (pct > 60 && Math.random() < dt * 0.7 * f) { const [x, y] = rp(); explode(x, y, 0.4); }
+    }
+    for (const h of hqState) {
+      const dmg = h[4] || 0; if (dmg < 8) continue;
+      const g = Common.hqGeom(COMPANIES[h[0]]); if (!near(g.cx, g.cy)) continue;
+      const f = dmg / 100, rp = () => [g.cx + (Math.random() - 0.5) * 460, g.cy + (Math.random() - 0.5) * 460];
+      if (Math.random() < dt * (3 + 22 * f)) { const [x, y] = rp(); parts.push({ k: 'smoke', x, y, vx: (Math.random() - 0.3) * 24, vy: -22, life: 2.0, max: 2.0, size: 12 + f * 14 }); }
+      if (dmg > 25 && Math.random() < dt * 14 * f) { const [x, y] = rp(); parts.push({ k: 'fire', x, y, vx: 0, vy: -30, life: 0.5, max: 0.5, size: 8 + f * 12 }); }
+      if (dmg > 50 && Math.random() < dt * (0.5 + (dmg - 50) * 0.05)) { const [x, y] = rp(); explode(x, y, 0.45 + f * 0.6); }
+    }
+    for (let i = chain.length - 1; i >= 0; i--) { if (now >= chain[i].t) { explode(chain[i].x, chain[i].y, chain[i].sc); chain.splice(i, 1); } }
+  }
+
+  function drawHQ(c, co, owner, prog, byCo, dmg) {
     const g = Common.hqGeom(COMPANIES[co]);
     const col = COMPANIES[owner].color;
     const x = (g.x0 + 2) * TILE, y = (g.y0 + 2) * TILE, s = 4 * TILE;
@@ -357,6 +465,12 @@
     c.fillStyle = '#2b2f36'; c.fillRect(x, y, s, s);
     c.fillStyle = col; c.fillRect(x + 16, y + 16, s - 32, s - 32);
     c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(x + 16, y + s - 40, s - 32, 22);
+    if (dmg > 8) {
+      c.fillStyle = `rgba(10,8,6,${Math.min(0.75, dmg / 130)})`; c.fillRect(x, y, s, s);
+      c.strokeStyle = 'rgba(0,0,0,0.8)'; c.lineWidth = 4;
+      for (let k = 0; k < Math.floor(dmg / 9); k++) { const a0 = Common.hash(co, k, 71) * s, b0 = Common.hash(k, co, 72) * s; c.beginPath(); c.moveTo(x + a0, y + b0); c.lineTo(x + a0 + (Common.hash(k, 1, 73) - 0.5) * 120, y + b0 + (Common.hash(k, 2, 74) - 0.5) * 120); c.stroke(); }
+      if (dmg > 30) { c.save(); c.globalCompositeOperation = 'lighter'; for (let k = 0; k < Math.floor(dmg / 14); k++) { const px2 = x + Common.hash(co, k, 75) * s, py2 = y + Common.hash(k, co, 76) * s, fl = 0.5 + 0.5 * Math.sin(performance.now() / 120 + k * 3); const gg = c.createRadialGradient(px2, py2, 0, px2, py2, 46); gg.addColorStop(0, `rgba(255,170,60,${0.55 * fl})`); gg.addColorStop(1, 'rgba(255,60,0,0)'); c.fillStyle = gg; c.beginPath(); c.arc(px2, py2, 46, 0, 6.3); c.fill(); } c.restore(); }
+    }
     c.fillStyle = '#fff'; c.font = 'bold 40px Trebuchet MS'; c.textAlign = 'center';
     c.fillText(COMPANIES[owner].name.toUpperCase(), g.cx, g.cy + 14);
     c.beginPath(); c.arc(g.cx, g.cy, Common.CAPTURE_RADIUS, 0, 6.3); c.strokeStyle = 'rgba(255,255,255,0.3)'; c.lineWidth = 5; c.stroke();
@@ -567,7 +681,7 @@
       ctx.drawImage(getChunk(cx, cy), cx * CHPX - PADPX, cy * CHPX - PADPX, CHPX + 2 * PADPX, CHPX + 2 * PADPX);
     }
     // HQ overlays (known only)
-    for (const h of hqState) drawHQ(ctx, h[0], h[1], h[2], h[3]);
+    for (const h of hqState) drawHQ(ctx, h[0], h[1], h[2], h[3], h[4] || 0);
     // scorch marks left by explosions
     for (let i = scorch.length - 1; i >= 0; i--) {
       const m = scorch[i], age = (now - m.t) / 1000;
@@ -588,7 +702,7 @@
       const gl = ctx.createRadialGradient(bx, by, 0, bx, by, 16); gl.addColorStop(0, 'rgba(255,255,220,1)'); gl.addColorStop(1, 'rgba(255,170,60,0)');
       ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(bx, by, 16, 0, 6.3); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = COMPANIES[b[4]].color; ctx.beginPath(); ctx.arc(bx, by, 3, 0, 6.3); ctx.fill();
+      ctx.fillStyle = b[4] === 4 ? '#7fb8ff' : COMPANIES[b[4]].color; ctx.beginPath(); ctx.arc(bx, by, 3, 0, 6.3); ctx.fill();
     }
     // animated water shimmer
     {
@@ -607,10 +721,17 @@
     // headlights, wrecks, cars, effects
     for (const o of others.values()) if (o.alive) drawHeadlights(ctx, o);
     if (my.alive) drawHeadlights(ctx, my);
+    for (const n of npcs.values()) {
+      n.x += (n.tx - n.x) * Math.min(1, dt * 12); n.y += (n.ty - n.y) * Math.min(1, dt * 12);
+      n.a += Math.atan2(Math.sin(n.ta - n.a), Math.cos(n.ta - n.a)) * Math.min(1, dt * 12);
+    }
+    for (const n of npcs.values()) if (n.type === 1) drawPed(ctx, n);
+    for (const n of npcs.values()) { if (n.type === 2) drawHeadlights(ctx, n); }
     for (const w of wrecks) drawCar(ctx, w, false, true);
+    for (const n of npcs.values()) { if (n.type === 0) drawCivCar(ctx, n); else if (n.type === 2) drawCop(ctx, n, now); }
     for (const o of others.values()) if (o.alive) drawCar(ctx, o, false);
     if (my.alive) drawCar(ctx, { ...my, name: $('name').value }, true);
-    stepParts(dt); drawParts(ctx);
+    stepParts(dt); damageEffects(dt, now); drawParts(ctx);
     drawPings(ctx, now);
 
     // dim memory + fog
@@ -633,6 +754,8 @@
   const hqEl = $('hqs'), rosterEl = $('roster');
   let hudT = 0;
   function updateHud() {
+    $('stars').textContent = wanted ? '\u2605'.repeat(wanted) + '\u2606'.repeat(4 - wanted) : '';
+    document.body.classList.toggle('wanted', wanted > 0);
     $('hpBar').style.width = Math.max(0, my.hp / ROLES[my.role].hp * 100) + '%';
     if (banner) { const b = $('banner'); b.textContent = banner.text; b.style.color = banner.color; b.classList.toggle('hidden', performance.now() > bannerUntil); }
     else $('banner').classList.add('hidden');
@@ -671,6 +794,7 @@
     }
     for (const p of pings) { const [x, y] = P(p.x, p.y); mctx.strokeStyle = PING_COL[p.k]; mctx.lineWidth = 2; mctx.beginPath(); mctx.arc(x, y, 5 + ((now - p.t) / 200) % 6, 0, 6.3); mctx.stroke(); }
     for (const o of others.values()) { if (!o.alive) continue; const [x, y] = P(o.x, o.y); mctx.fillStyle = COMPANIES[o.co].color; mctx.beginPath(); mctx.arc(x, y, o.co === my.co ? 2.5 : 3, 0, 6.3); mctx.fill(); if (o.co !== my.co) { mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.stroke(); } }
+    for (const n of npcs.values()) if (n.type === 2) { const [x, y] = P(n.x, n.y); mctx.fillStyle = Math.floor(performance.now() / 200) % 2 ? '#ff3b30' : '#3b6cff'; mctx.fillRect(x - 2.5, y - 2.5, 5, 5); mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.strokeRect(x - 2.5, y - 2.5, 5, 5); }
     const [mx, my2] = P(my.x, my.y); mctx.fillStyle = '#fff'; mctx.beginPath(); mctx.arc(mx, my2, 3.5, 0, 6.3); mctx.fill();
     mctx.strokeStyle = COMPANIES[my.co].color; mctx.lineWidth = 2; mctx.stroke();
   }

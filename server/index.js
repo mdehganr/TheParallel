@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
 const C = require('../shared/common.js');
+const NPC = require('./npc.js');
 
 const PORT = process.env.PORT || 3000;
 const ROOT = path.join(__dirname, '..');
@@ -13,6 +14,7 @@ const TICK = 1 / 30;
 const RESPAWN = 6, END_DELAY = 12, CAP_RATE = 3;
 
 C.loadMap(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna-vec.json'), 'utf8')));
+NPC.init(JSON.parse(fs.readFileSync(path.join(ROOT, 'shared', 'kelowna-vec.json'), 'utf8')));
 
 class Room {
   constructor(name) {
@@ -21,6 +23,8 @@ class Room {
     this.nextId = 1;
     this.snapT = 0;
     this.pairCd = new Map();
+    this.hqBld = C.COMPANIES.map((c, i) => C.bldCount() - 4 + i);
+    this.fx = [];
     this.reset();
   }
 
@@ -28,6 +32,10 @@ class Room {
     this.hqs = C.COMPANIES.map((c) => { const g = C.hqGeom(c); return { i: c.id, owner: c.id, prog: 0, by: -1, x: g.cx, y: g.cy }; });
     this.teams = C.COMPANIES.map(() => ({ explored: new Uint8Array(C.W * C.H), found: new Set(), fresh: [] }));
     this.bullets = [];
+    this.npcs = []; this.nextNpc = 1; this.npcT = 0;
+    this.destroyed = new Set(); this.bhp = new Map(); this.bmax = new Map();
+    this.fx = [];
+    this.toAll({ t: 'bxs', l: [] });
     this.ended = null;
     this.endTimer = 0;
     for (const p of this.players.values()) { p.co = p.baseCo; this.spawn(p, true); this.sendFull(p); }
@@ -59,7 +67,7 @@ class Room {
       if (!C.hitsSolid(h.x + Math.cos(ang) * C.SPAWN_RADIUS, h.y + Math.sin(ang) * C.SPAWN_RADIUS, R.r + 3)) break;
     }
     p.x = h.x + Math.cos(ang) * C.SPAWN_RADIUS; p.y = h.y + Math.sin(ang) * C.SPAWN_RADIUS; p.a = ang; p.v = 0;
-    p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false;
+    p.hp = R.hp; p.alive = true; p.cd = 0; p.fire = false; p.heat = 0; p.lastCrime = 0;
     this.send(p, { t: 'spawn', x: p.x, y: p.y, a: p.a, co: p.co });
   }
 
@@ -71,6 +79,7 @@ class Room {
     const p = { id: this.nextId++, ws, name: String(msg.name || 'Player').replace(/[^\w \-.]/g, '').slice(0, 14) || 'Player', co, baseCo: co, role: msg.role, respawn: 0 };
     this.players.set(p.id, p);
     this.send(p, { t: 'hi', id: p.id, co: p.co, role: p.role, room: this.name, W: C.W, H: C.H });
+    this.send(p, { t: 'bxs', l: [...this.destroyed] });
     this.spawn(p);
     this.sendFull(p);
     this.feed(p.co, `${p.name} joined as ${C.ROLES[p.role].name}`, 'team');
@@ -94,10 +103,44 @@ class Room {
 
   kill(victim, killerName, killerCo) {
     victim.alive = false; victim.respawn = RESPAWN; victim.fire = false;
-    const cn = (c) => C.COMPANIES[c].name;
-    this.feed(killerCo, `${killerName} destroyed ${victim.name} (${cn(victim.co)})`, 'good');
+    const cn = (c) => (c === 4 ? 'law enforcement' : C.COMPANIES[c].name);
+    if (killerCo !== 4) this.feed(killerCo, `${killerName} destroyed ${victim.name} (${cn(victim.co)})`, 'good');
     this.feed(victim.co, `${victim.name} was destroyed by ${killerName} (${cn(killerCo)})`, 'bad');
     this.send(victim, { t: 'dead' });
+  }
+
+  // splash damage around an explosion (players of other teams and civilians / police)
+  blast(x, y, shooter, co, skipPlayer, skipNpc) {
+    for (const q of this.players.values()) {
+      if (q === skipPlayer || !q.alive || q.co === co) continue;
+      if ((q.x - x) ** 2 + (q.y - y) ** 2 < 140 * 140) { q.hp -= 8; if (q.hp <= 0) this.kill(q, shooter ? shooter.name : 'Police', co); }
+    }
+    for (const n of this.npcs) {
+      if (n === skipNpc || n.dead) continue;
+      if ((n.x - x) ** 2 + (n.y - y) ** 2 < 140 * 140) NPC.hitNpc(this, n, 12, shooter);
+    }
+  }
+
+  hitBuilding(i, dmg, shooter, depth) {
+    const hi = this.hqBld.indexOf(i);
+    if (hi >= 0) { const h = this.hqs[hi]; h.dmg = Math.min(99, (h.dmg || 0) + 2.5); h.dmgT = Date.now(); return; }
+    const bb = C.bldBox(i); if (!bb) return;
+    const mx = this.bmax.get(i) || Math.min(260, 45 + (((bb[2] - bb[0]) * (bb[3] - bb[1])) / 64 * 0.6) / 4);
+    const hp = (this.bhp.has(i) ? this.bhp.get(i) : mx) - dmg;
+    if (hp <= 0) this.destroyBuilding(i, shooter, depth); else { this.bhp.set(i, hp); this.bmax.set(i, mx); }
+  }
+
+  destroyBuilding(i, shooter, depth) {
+    this.destroyed.add(i); this.bhp.delete(i); this.bmax.delete(i);
+    const bb = C.bldBox(i), cx = (bb[0] + bb[2]) / 2, cy = (bb[1] + bb[3]) / 2;
+    this.fx.push([Math.round(cx), Math.round(cy), 2]);
+    this.toAll({ t: 'bx', i });
+    for (const p of this.players.values()) {
+      if (!p.alive || (p.x - cx) ** 2 + (p.y - cy) ** 2 > 260 * 260) continue;
+      p.hp -= 30; if (p.hp <= 0) this.kill(p, shooter ? shooter.name : 'a collapsing building', shooter ? shooter.co : 4);
+    }
+    for (const n of this.npcs) if (!n.dead && (n.x - cx) ** 2 + (n.y - cy) ** 2 < 300 * 300) NPC.hitNpc(this, n, 60, shooter);
+    if ((depth || 0) < 2) for (const j of C.buildingsNear(cx, cy, 220, this.destroyed)) this.hitBuilding(j, 35, shooter, (depth || 0) + 1);
   }
 
   tick(dt) {
@@ -118,11 +161,23 @@ class Room {
         this.bullets.push({ x: p.x + Math.cos(p.a) * R.len / 2, y: p.y + Math.sin(p.a) * R.len / 2, vx: Math.cos(p.a) * sp + Math.cos(p.a) * Math.max(0, p.v), vy: Math.sin(p.a) * sp + Math.sin(p.a) * Math.max(0, p.v), co: p.co, owner: p.id, name: p.name, life: 1.2, id: (this.bid = (this.bid || 0) + 1) });
       }
     }
-    this.fx = this.fx || [];
     this.bullets = this.bullets.filter((b) => {
       b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
       if (b.life <= 0) return false;
-      if (C.hitsSolid(b.x, b.y, 2)) { this.fx.push([Math.round(b.x), Math.round(b.y), 0]); return false; }
+      const shooter = b.co === 4 ? null : this.players.get(b.owner);
+      if (C.hitsSolid(b.x, b.y, 2, this.destroyed)) {
+        this.fx.push([Math.round(b.x), Math.round(b.y), 0]);
+        if (b.co !== 4) { const bi = C.buildingAt(b.x, b.y, 8, this.destroyed); if (bi >= 0) this.hitBuilding(bi, 22, shooter, 0); }
+        return false;
+      }
+      if (b.co === 4) { // police fire
+        for (const p of players) {
+          if (!p.alive) continue;
+          const dx = p.x - b.x, dy = p.y - b.y, r = C.ROLES[p.role].r + 3;
+          if (dx * dx + dy * dy < r * r) { this.fx.push([Math.round(b.x), Math.round(b.y), 0]); p.hp -= 6; if (p.hp <= 0) this.kill(p, 'Police', 4); return false; }
+        }
+        return true;
+      }
       for (const p of players) {
         if (!p.alive || p.co === b.co) continue;
         const dx = p.x - b.x, dy = p.y - b.y, r = C.ROLES[p.role].r + 3;
@@ -130,11 +185,17 @@ class Room {
           this.fx.push([Math.round(b.x), Math.round(b.y), 1]);
           p.hp -= 18;
           if (p.hp <= 0) this.kill(p, b.name, b.co);
-          // splash damage to other enemies close to the blast
-          for (const q of players) {
-            if (q === p || !q.alive || q.co === b.co) continue;
-            if ((q.x - b.x) ** 2 + (q.y - b.y) ** 2 < 140 * 140) { q.hp -= 8; if (q.hp <= 0) this.kill(q, b.name, b.co); }
-          }
+          this.blast(b.x, b.y, shooter, b.co, p, null);
+          return false;
+        }
+      }
+      for (const n of this.npcs) {
+        if (n.dead) continue;
+        const dx = n.x - b.x, dy = n.y - b.y, r = NPC.NPC_R[n.type] + 3;
+        if (dx * dx + dy * dy < r * r) {
+          if (n.type === NPC.TYPE.PED) this.fx.push([Math.round(b.x), Math.round(b.y), 3]); else this.fx.push([Math.round(b.x), Math.round(b.y), 1]);
+          NPC.hitNpc(this, n, 18, shooter);
+          this.blast(b.x, b.y, shooter, b.co, null, n);
           return false;
         }
       }
@@ -171,6 +232,9 @@ class Room {
         if (dx * dx + dy * dy < R.healRadius * R.healRadius) p.hp = Math.min(C.ROLES[p.role].hp, p.hp + R.heal * dt);
       }
     }
+
+    for (const h of this.hqs) if (h.dmg > 0 && Date.now() - (h.dmgT || 0) > 6000) h.dmg = Math.max(0, h.dmg - 4 * dt);
+    NPC.tick(this, dt, players);
 
     // headquarters capture
     if (!this.ended) for (const h of this.hqs) {
@@ -222,7 +286,7 @@ class Room {
 
   capture(h, co) {
     const old = h.owner;
-    h.owner = co; h.prog = 0; h.by = -1;
+    h.owner = co; h.prog = 0; h.by = -1; h.dmg = 0;
     const cn = C.COMPANIES;
     this.feed(null, `${cn[co].name} captured ${cn[old].name}'s headquarters!`, 'big');
     if (!this.ownsHq(old)) {
@@ -254,9 +318,13 @@ class Room {
       const hqs = [];
       for (const h of this.hqs) {
         const known = h.owner === p.co || t.explored[Math.floor(h.y / C.TILE) * C.W + Math.floor(h.x / C.TILE)];
-        if (known) hqs.push([h.i, h.owner, Math.round(h.prog), h.by]);
+        if (known) hqs.push([h.i, h.owner, Math.round(h.prog), h.by, Math.round(Math.max(h.dmg || 0, h.prog * 0.9))]);
       }
-      this.send(p, { t: 's', p: ps, b: bs, h: hqs, e: t.fresh, x: (this.fx || []).filter((f) => this.visibleTo(p.co, f[0], f[1])), rs: p.alive ? 0 : Math.ceil(p.respawn) });
+      const ns = [];
+      for (const n of this.npcs) if (this.visibleTo(p.co, n.x, n.y)) ns.push([n.id, n.type, Math.round(n.x), Math.round(n.y), +n.a.toFixed(2), Math.round(n.hp), n.variant]);
+      const bd = [];
+      for (const [bi, hp] of this.bhp) { const bb = C.bldBox(bi); if (this.visibleTo(p.co, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2)) bd.push([bi, Math.round((1 - hp / this.bmax.get(bi)) * 100)]); }
+      this.send(p, { t: 's', n: ns, bd, w: NPC.stars(p), p: ps, b: bs, h: hqs, e: t.fresh, x: (this.fx || []).filter((f) => this.visibleTo(p.co, f[0], f[1])), rs: p.alive ? 0 : Math.ceil(p.respawn) });
     }
     for (const t of this.teams) t.fresh = [];
     this.fx = [];

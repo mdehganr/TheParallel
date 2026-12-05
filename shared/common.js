@@ -41,7 +41,7 @@
   }
 
   // Map comes from shared/kelowna.json (+ kelowna-vec.json), built from OpenStreetMap by tools/build-map.js
-  let MAP = null, COL = null;
+  let MAP = null, COL = null, DEADG = null;
   const CELL = TILE;
   function loadMap(meta, vec) {
     if (meta.W !== W || meta.H !== H) throw new Error('map size mismatch');
@@ -139,12 +139,40 @@
     return out;
   }
 
+  // index of the (standing) building at / next to a point, or -1
+  function buildingAt(px, py, r, dead) {
+    if (!COL) return -1;
+    let best = -1, bd = Infinity;
+    for (let cy = Math.floor((py - r) / CELL); cy <= Math.floor((py + r) / CELL); cy++) for (let cx = Math.floor((px - r) / CELL); cx <= Math.floor((px + r) / CELL); cx++) {
+      const a = COL.bgrid.get(cy * 1000 + cx); if (!a) continue;
+      for (const i of a) {
+        if (dead && dead.has(i)) continue;
+        const b = COL.bld[i]; if (!boxHit(b.bb, px, py, r)) continue;
+        if (inRings(b.r, px, py)) return i;
+        if (nearRings(b.r, px, py, r)) { const d = (px - (b.bb[0] + b.bb[2]) / 2) ** 2 + (py - (b.bb[1] + b.bb[3]) / 2) ** 2; if (d < bd) { bd = d; best = i; } }
+      }
+    }
+    return best;
+  }
+  function buildingsNear(px, py, r, dead) {
+    const out = [];
+    for (let cy = Math.floor((py - r) / CELL); cy <= Math.floor((py + r) / CELL); cy++) for (let cx = Math.floor((px - r) / CELL); cx <= Math.floor((px + r) / CELL); cx++) {
+      const a = COL && COL.bgrid.get(cy * 1000 + cx); if (!a) continue;
+      for (const i of a) if (!(dead && dead.has(i)) && !out.includes(i) && boxHit(COL.bld[i].bb, px, py, r)) out.push(i);
+    }
+    return out;
+  }
+  const bldBox = (i) => (COL && COL.bld[i] ? COL.bld[i].bb : null);
+  const bldCount = () => (COL ? COL.bld.length : 0);
+  const setDead = (set) => { DEADG = set; };
+
   function tileAt(px, py) {
     const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return T.BLDG;
     return buildMap()[ty * W + tx];
   }
-  function hitsSolid(px, py, r) {
+  function hitsSolid(px, py, r, dead) {
+    const D = dead || DEADG;
     const g = buildMap();
     if (px < r || py < r || px > W * TILE - r || py > H * TILE - r) return true;
     const x0 = Math.floor((px - r - 20) / TILE), x1 = Math.floor((px + r + 20) / TILE);
@@ -158,7 +186,7 @@
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const a = COL.bgrid.get(cy * 1000 + cx);
       if (!a) continue;
-      for (const i of a) { const b = COL.bld[i]; if (boxHit(b.bb, px, py, r) && (inRings(b.r, px, py) || nearRings(b.r, px, py, r))) return true; }
+      for (const i of a) { if (D && D.has(i)) continue; const b = COL.bld[i]; if (boxHit(b.bb, px, py, r) && (inRings(b.r, px, py) || nearRings(b.r, px, py, r))) return true; }
     }
     return hitsWater(px, py, r);
   }
@@ -191,7 +219,7 @@
     return out;
   }
 
-  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
+  const API = { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Common = API;
 })(typeof self !== 'undefined' ? self : this);
