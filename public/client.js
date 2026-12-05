@@ -5,6 +5,8 @@
   const { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS } = Common;
   const $ = (id) => document.getElementById(id);
   const map = Common.buildMap();
+  let POIS = [];
+  try { POIS = await (await fetch('/shared/kelowna-poi.json')).json(); } catch (e) {}
   const canvas = $('game'), ctx = canvas.getContext('2d');
   const mini = $('mini'), mctx = mini.getContext('2d');
 
@@ -583,6 +585,44 @@
   let prevBullets = new Map();
 
   const PING_COL = ['#4fc3f7', '#ff5252', '#ffd54f'];
+
+  // ---------- business signs (names + stylized brand badges from OpenStreetMap) ----------
+  const BRAND = { 'Starbucks': '#00704a', 'Tim Hortons': '#c8102e', 'Subway': '#008c15', 'McDonald\'s': '#da291c', 'A&W': '#8b1a10', 'KFC': '#e4002b', 'Costco': '#e31837', 'Canada Post': '#d52b1e',
+    'RBC': '#005daa', 'BMO': '#0079c1', 'TD': '#2db928', 'CIBC': '#a6192e', 'Scotiabank': '#ec111a', 'Shoppers Drug Mart': '#e4002b', 'Pharmasave': '#00a651', 'Esso': '#0033a0', 'Shell': '#fbce07', 'Petro-Canada': '#e4002b',
+    'Dollarama': '#ffc20e', 'Save-On-Foods': '#e4002b', 'IGA': '#e31837', 'Best Buy': '#0046be', 'Domino\'s': '#006491', 'Pita Pit': '#8dc63f', 'Blenz Coffee': '#2c5234', 'Circle K': '#e4002b', 'Booster Juice': '#f47b20', 'Safeway': '#e31837', 'Walmart': '#0071ce', 'Home Depot': '#f96302', 'Canadian Tire': '#e31837' };
+  const KCOL = { food: '#d9622b', cafe: '#8a5a3c', bar: '#7a3e8e', bank: '#1f6fb5', health: '#2aa36b', fuel: '#d8372f', shop: '#2f8fbf', beauty: '#c0628f', fun: '#b8923a', hotel: '#4a67b8', school: '#5a7d8c', post: '#c0392b', church: '#7b6f8a', car: '#68707a' };
+  const KGLYPH = { food: '\u{1F374}', cafe: '\u2615', bar: '\u{1F37A}', bank: '$', health: '+', fuel: '\u26FD', shop: '\u{1F6D2}', beauty: '\u2702', fun: '\u{1F3AC}', hotel: 'H', school: '\u{1F4DA}', post: '\u2709', church: '\u271D', car: '\u{1F697}' };
+  const initials = (n) => { const w = n.replace(/[^A-Za-z0-9& ]/g, '').split(/\s+/).filter(Boolean); return (w.length > 1 ? w[0][0] + w[1][0] : (w[0] || '?').slice(0, 2)).toUpperCase(); };
+  function drawBiz(c, now) {
+    if (!POIS.length || zoom < 0.5) return;
+    const inv = 1 / zoom, vw = innerWidth / zoom, vh = innerHeight / zoom;
+    const L = camX - vw / 2 - 150, R = camX + vw / 2 + 150, Tp = camY - vh / 2 - 100, B = camY + vh / 2 + 100;
+    const used = []; const showLabel = zoom >= 0.7;
+    c.save(); c.textAlign = 'left'; c.textBaseline = 'middle';
+    // brands first so they win overlap checks
+    for (let pass = 0; pass < 2; pass++) for (const p of POIS) {
+      if (p[4] !== (pass === 0 ? 1 : 0)) continue;
+      const x = p[2], y = p[3]; if (x < L || x > R || y < Tp || y > B) continue;
+      const ti = ((y / TILE) | 0) * W + ((x / TILE) | 0); if (!explored[ti]) continue;
+      let clash = false; const ww = (showLabel ? 40 + p[0].length * 6.6 : 30) * inv;
+      for (const u of used) if (x < u[0] + u[2] + 8 * inv && u[0] < x + ww + 8 * inv && Math.abs(u[1] - y) < 22 * inv) { clash = true; break; }
+      if (clash) continue; used.push([x, y, ww]);
+      const col = BRAND[p[0]] || KCOL[p[1]] || '#555', r = 13 * inv;
+      c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowBlur = 6 * inv; c.shadowOffsetY = 2 * inv;
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, r + 2 * inv, 0, 6.3); c.fill();
+      c.shadowColor = 'transparent'; c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, 6.3); c.fill();
+      c.fillStyle = (col === '#fbce07' || col === '#ffc20e' || col === '#8dc63f') ? '#222' : '#fff'; c.textAlign = 'center';
+      if (BRAND[p[0]]) { c.font = `bold ${(p[0].length > 3 ? 11 : 12) * inv}px Trebuchet MS, sans-serif`; c.fillText(p[0].length <= 3 ? p[0] : initials(p[0]), x, y + 1 * inv); }
+      else { c.font = `${12 * inv}px sans-serif`; c.fillText(KGLYPH[p[1]] || initials(p[0]), x, y + 1 * inv); }
+      if (showLabel) {
+        c.font = `bold ${11 * inv}px Trebuchet MS, sans-serif`; c.textAlign = 'left';
+        const w = c.measureText(p[0]).width, px = x + r + 5 * inv, h = 16 * inv;
+        c.fillStyle = 'rgba(15,18,24,0.78)'; c.beginPath(); c.roundRect(px - 4 * inv, y - h / 2, w + 8 * inv, h, 4 * inv); c.fill();
+        c.fillStyle = '#fff'; c.fillText(p[0], px, y + 1 * inv);
+      }
+    }
+    c.restore();
+  }
   function drawPings(c, now) {
     pings = pings.filter((p) => now - p.t < 8000);
     for (const p of pings) {
@@ -732,6 +772,7 @@
     for (const o of others.values()) if (o.alive) drawCar(ctx, o, false);
     if (my.alive) drawCar(ctx, { ...my, name: $('name').value }, true);
     stepParts(dt); damageEffects(dt, now); drawParts(ctx);
+    drawBiz(ctx, now);
     drawPings(ctx, now);
 
     // dim memory + fog

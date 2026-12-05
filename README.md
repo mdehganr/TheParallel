@@ -49,3 +49,6 @@ Map data (c) OpenStreetMap contributors, ODbL. https://www.openstreetmap.org/cop
 
 The world is drawn at real scale, about 8 px per metre: a car is ~4.5 m (36 px), residential streets 9 m, collector roads 13 m,
 arterials and Highway 97 22 m. Collision uses the real building and shoreline outlines. Vision, speeds and capture radius are in the same units.
+
+## Business signs
+`tools/build-pois.js <geojson dir>` extracts named shops/restaurants/banks etc. from the OSM POI layer into `shared/kelowna-poi.json`. The client draws a name tag and a stylized badge (brand colour/initials or a category icon; not official logos) on explored areas. (c) OpenStreetMap contributors.
