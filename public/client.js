@@ -701,11 +701,8 @@
       o.a += Math.atan2(Math.sin(o.ta - o.a), Math.cos(o.ta - o.a)) * Math.min(1, dt * 14);
     }
 
-    // camera (look ahead a bit)
-    const look = Math.max(0, my.v) * 0.35;
-    const tx = my.x + Math.cos(my.a) * look, ty = my.y + Math.sin(my.a) * look;
-    if (!camReady) { camX = my.x; camY = my.y; camReady = true; }
-    camX += (tx - camX) * Math.min(1, dt * 5); camY += (ty - camY) * Math.min(1, dt * 5);
+    // camera: locked on the car so it stays in the centre of the screen
+    camX = my.x; camY = my.y; camReady = true;
     if (shake > 0) shake -= dt;
     const sx = shake > 0 ? (Math.random() - 0.5) * 12 : 0, sy = shake > 0 ? (Math.random() - 0.5) * 12 : 0;
 
