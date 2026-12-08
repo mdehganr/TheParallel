@@ -24,6 +24,14 @@
     medic: { name: 'Medic', blurb: 'Heals nearby teammates.', hp: 100, max: 380, accel: 520, brake: 860, turn: 2.6, vision: 1040, ram: 1, cap: 1, r: 23, fire: 0.4, len: 36, wid: 20, heal: 11, healRadius: 520 },
   };
 
+  // Heavy tracked gun carrier parked at every HQ. Any teammate can board it with E (see server 'tk' message).
+  // shell: slow heavy rounds with big splash (dmg = direct hit, splash* = radius / damage to players / NPCs, bldg = damage to buildings)
+  const VEHICLES = {
+    striker: { name: 'Striker', blurb: 'Tracked gun carrier with a heavy cannon and a missile pod.', hp: 450, max: 250, accel: 330, brake: 650, turn: 1.7, vision: 1000, ram: 3, cap: 1, r: 30, fire: 0.85, len: 44, wid: 34,
+      shell: 1, dmg: 75, splash: 240, splashP: 40, splashN: 60, bldg: 90 },
+  };
+  const unitOf = (p) => (p.veh ? VEHICLES[p.veh] : ROLES[p.role]);
+
   // Rectangles in tile coords (filled from the map file). Discovering any tile inside announces it to the team.
   const LANDMARKS = [];
 
@@ -221,7 +229,7 @@
 
   const SCALE = 1.45; // cars are drawn this much bigger than their base len/wid
   const FOOT = { r: 7, max: 135, vis: 0.7 };
-  const API = { SCALE, FOOT, TILE, W, H, T, COMPANIES, ROLES, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
+  const API = { SCALE, FOOT, TILE, W, H, T, COMPANIES, ROLES, VEHICLES, unitOf, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Common = API;
 })(typeof self !== 'undefined' ? self : this);

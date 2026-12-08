@@ -184,7 +184,7 @@ function tick(room, dt, players) {
   // players run into NPCs
   for (const p of players) {
     if (!p.alive || (!p.foot && Math.abs(p.v) < 70)) continue;
-    const R = C.ROLES[p.role], pr = p.foot ? C.FOOT.r : R.r;
+    const R = C.unitOf(p), pr = p.foot ? C.FOOT.r : R.r;
     for (const n of room.npcs) {
       if (n.dead || n.type === TYPE.COP) continue;
       if (p.foot && (n.type !== TYPE.CAR || n.v < 60)) continue;

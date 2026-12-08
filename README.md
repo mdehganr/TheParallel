@@ -18,6 +18,7 @@ Works on desktop (WASD / arrows, Space, 1-2-3 pings, Enter chat) and iPad (on-sc
 - **Fog of war**: the whole city is black. Your team shares one explored map. Once explored, an area stays lit for good. Enemies are only shown while someone on your team can see them.
 - **Companies**: Orchard Corp (Downtown), Lakeview Capital (South Pandosy), Summit Energy (North End), Hwy 97 Logistics (Orchard Park). Up to 6 players each.
 - **Roles**: Driver (armoured, ramming hits 2x), Scout (fast, huge sight radius), Hacker (captures HQs 3x faster), Medic (heals nearby teammates).
+- **Striker**: a tracked heavy gun carrier is parked at every HQ. Walk or drive up to it and press E to board (teammates only, one driver at a time); E again to climb out. 450 HP, slow, crushes cars, and its cannon (SPACE) does 75 direct damage plus a 240 px splash that hurts players, police, civilians and flattens buildings in a few hits. Your own car stays parked where you left it. A destroyed Striker is replaced at its HQ after 30 s, and capturing an HQ captures its Striker. Empty enemy Strikers can be shot up.
 - **Capture**: sit inside an enemy HQ ring. Capture speed is attackers' weight minus defenders' weight. Hackers count 3x.
 - **Absorption**: when a company loses its last HQ, its players are absorbed into the captor and share its map.
 - **Win**: own all four HQs. The round then resets and the city goes dark again.

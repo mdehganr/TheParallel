@@ -4,6 +4,7 @@
   Common.loadMap(await (await fetch('/shared/kelowna.json')).json(), vec);
   const { TILE, W, H, T, COMPANIES, ROLES, LANDMARKS } = Common;
   const $ = (id) => document.getElementById(id);
+  const unit = (e) => (e.veh ? Common.VEHICLES[e.veh] : ROLES[e.role]); // stats of whatever the entity is driving
   const map = Common.buildMap();
   let POIS = [];
   try { POIS = await (await fetch('/shared/kelowna-poi.json')).json(); } catch (e) {}
@@ -49,7 +50,7 @@
   // ---------- state ----------
   let ws, my = null; // my: {id, co, role, x,y,a,v, hp, alive}
   const others = new Map(); // id -> entity
-  let bullets = [], bulletsAt = 0, hqState = [], pings = [], respawnIn = 0;
+  let bullets = [], bulletsAt = 0, hqState = [], pings = [], respawnIn = 0, tanks = [];
   const explored = new Uint8Array(W * H);
   const keys = new Set();
   let fireHeld = false, touchStick = { x: 0, y: 0 }, mouse = { x: 0, y: 0 };
@@ -117,9 +118,16 @@
         break;
       }
       case 'spawn':
-        if (my) { my.x = m.x; my.y = m.y; my.a = m.a; my.v = 0; my.alive = true; my.foot = false; my.car = null; my.hp = ROLES[my.role].hp; my.co = m.co; respawnIn = 0; }
+        if (my) { my.x = m.x; my.y = m.y; my.a = m.a; my.v = 0; my.alive = true; my.foot = false; my.car = null; my.veh = null; my.tid = 0; my.ep = m.ep | 0; my.hp = ROLES[my.role].hp; my.co = m.co; respawnIn = 0; }
         break;
-      case 'dead': if (my) { my.alive = false; shake = 0.4; explode(my.x, my.y); wrecks.push({ x: my.x, y: my.y, a: my.a, role: my.role, co: my.co, t: performance.now() }); } break;
+      case 'dead': if (my) { my.alive = false; shake = 0.4; explode(my.x, my.y); wrecks.push({ x: my.x, y: my.y, a: my.a, role: my.role, veh: my.veh, co: my.co, t: performance.now() }); my.veh = null; } break;
+      case 'drive': {
+        if (!my) break;
+        my.ep = m.ep | 0; my.hp = m.hp;
+        if (m.id) { if (!my.foot && !my.veh) my.car = { x: my.x, y: my.y, a: my.a }; my.veh = 'striker'; my.tid = m.id; my.foot = false; my.x = m.x; my.y = m.y; my.a = m.a; my.v = 0; showBanner('STRIKER - SPACE fires the cannon, E to climb out', '#ffd54f', 2600); }
+        else { my.veh = null; my.tid = 0; if (my.exitSpot) { my.x = my.exitSpot.x; my.y = my.exitSpot.y; my.foot = true; my.v = 0; } my.exitSpot = null; }
+        break;
+      }
       case 's': snapshot(m); break;
       case 'bx': destroyed.add(m.i); Common.setDead(destroyed); invalidateBuilding(m.i); bdmg.delete(m.i); break;
       case 'bxs': destroyed.clear(); m.l.forEach((i) => destroyed.add(i)); Common.setDead(destroyed); chunks.clear(); bdmg.clear(); npcs.clear(); break;
@@ -134,21 +142,23 @@
   function snapshot(m) {
     const seen = new Set();
     for (const p of m.p) {
-      const [id, x, y, a, hp, co, role, name, alive, v, foot] = p;
+      const [id, x, y, a, hp, co, role, name, alive, v, foot, veh] = p;
       seen.add(id);
       if (my && id === my.id) { if (hp < my.hp - 0.5 && alive) shake = Math.max(shake, 0.12); my.hp = hp; my.alive = !!alive; continue; }
       let o = others.get(id);
       if (!o) { o = { x, y, a }; others.set(id, o); }
-      if (o.alive && !alive) { explode(o.x, o.y); if (!o.foot) wrecks.push({ x: o.x, y: o.y, a: o.a, role, co, t: performance.now() }); }
-      Object.assign(o, { id, tx: x, ty: y, ta: a, hp, co, role, name, alive: !!alive, v, foot: !!foot });
+      if (o.alive && !alive) { explode(o.x, o.y); if (!o.foot) wrecks.push({ x: o.x, y: o.y, a: o.a, role, veh: o.veh, co, t: performance.now() }); }
+      Object.assign(o, { id, tx: x, ty: y, ta: a, hp, co, role, name, alive: !!alive, v, foot: !!foot, veh: veh ? 'striker' : null });
     }
     for (const id of [...others.keys()]) if (!seen.has(id)) others.delete(id);
+    tanks = m.tk || [];
     parked = new Map((m.pk || []).filter((q) => !my || q[0] !== my.id).map((q) => [q[0], q.slice(1)]));
     const nowT = performance.now(), cur = new Map();
     for (const b of m.b) cur.set(b[5], b);
     for (const f of (m.x || [])) {
       if (f[2] === 3) { spark(f[0], f[1]); for (let k = 0; k < 4; k++) parts.push({ k: 'smoke', x: f[0], y: f[1], vx: (Math.random() - 0.5) * 40, vy: (Math.random() - 0.5) * 40, life: 0.8, max: 0.8, size: 6 }); }
       else if (f[2] === 2) { explode(f[0], f[1], 1.8); for (let k = 0; k < 5; k++) setTimeout(() => explode(f[0] + (Math.random() - 0.5) * 200, f[1] + (Math.random() - 0.5) * 200, 0.9), 120 + k * 110); }
+      else if (f[2] === 4) { explode(f[0], f[1], 1.7); scorch.push({ x: f[0], y: f[1], r: 70, t: performance.now() }); }
       else explode(f[0], f[1], f[2] === 1 ? 0.75 : 0.5);
     }
     // civilians and police
@@ -161,7 +171,7 @@
     for (const id of [...npcs.keys()]) if (!nseen.has(id)) npcs.delete(id);
     bdmg.clear(); for (const [i, pct] of (m.bd || [])) bdmg.set(i, pct);
     wanted = m.w || 0;
-    for (const [id, b] of cur) if (!prevBullets.has(id)) flash(b[0], b[1]);
+    for (const [id, b] of cur) if (!prevBullets.has(id)) { flash(b[0], b[1]); if (b[6]) { for (let k = 0; k < 6; k++) parts.push({ k: 'smoke', x: b[0], y: b[1], vx: (Math.random() - 0.5) * 90 + b[2] * 0.08, vy: (Math.random() - 0.5) * 90 + b[3] * 0.08, life: 0.6, max: 0.6, size: 7 }); if (my && Math.hypot(my.x - b[0], my.y - b[1]) < 500) shake = Math.max(shake, 0.09); } }
     prevBullets = cur;
     bullets = m.b; bulletsAt = nowT;
     for (const h of m.h) {
@@ -410,21 +420,49 @@
     if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 17, e.y - 27, 34, 5); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 16, e.y - 26, 32 * Math.max(0, e.hp) / hpMax, 3); }
   }
   let parked = new Map(); // id -> [x,y,a,co,role]
+  const BOARD = 290; // must stay under the server's BOARD_RANGE (320)
+  const hint = (t) => { banner = { text: t, color: '#ffd54f' }; bannerUntil = performance.now() + 1200; };
+  // free base Striker of my team within r of me (tuple: id, x, y, a, co, hp, driver)
+  function tankNear(r) {
+    if (!my) return null;
+    let best = null, bd = r;
+    for (const t of tanks) { if (t[4] !== my.co || t[6]) continue; const d = Math.hypot(t[1] - my.x, t[2] - my.y); if (d < bd) { bd = d; best = t; } }
+    return best;
+  }
+  function exitSpot(U, ox, oy, oa) {
+    const side = U.wid * SC / 2 + FT.r + 6, back = U.len * SC / 2 + FT.r + 6;
+    for (const [ang, d] of [[Math.PI / 2, side], [-Math.PI / 2, side], [Math.PI, back], [0, back]]) {
+      const px = ox + Math.cos(oa + ang) * d, py = oy + Math.sin(oa + ang) * d;
+      if (!Common.hitsSolid(px, py, FT.r)) return { x: px, y: py };
+    }
+    return null;
+  }
   function toggleCar() {
     if (!my || !my.alive) return;
+    if (my.veh) { // climb out of the Striker (server confirms, then we step out beside it)
+      if (Math.abs(my.v) > 120) return hint('Slow down to get out');
+      const sp = exitSpot(unit(my), my.x, my.y, my.a);
+      if (!sp) return hint('No room to get out here');
+      my.exitSpot = sp; send({ t: 'tk', on: 0 }); return;
+    }
+    const tk = tankNear(BOARD), cd = my.foot && my.car ? Math.hypot(my.x - my.car.x, my.y - my.car.y) : Infinity;
+    if (tk && (!my.foot || Math.hypot(tk[1] - my.x, tk[2] - my.y) <= cd || cd >= 130)) {
+      if (!my.foot && Math.abs(my.v) > 160) return hint('Slow down to board the Striker');
+      send({ t: 'tk', on: 1, id: tk[0] }); return;
+    }
     const R = ROLES[my.role];
     if (!my.foot) {
-      if (Math.abs(my.v) > 120) { banner = { text: 'Slow down to get out', color: '#ffd54f' }; bannerUntil = performance.now() + 1200; return; }
+      if (Math.abs(my.v) > 120) return hint('Slow down to get out');
       const side = R.wid * SC / 2 + FT.r + 6, back = R.len * SC / 2 + FT.r + 6;
       for (const [ang, d] of [[Math.PI / 2, side], [-Math.PI / 2, side], [Math.PI, back], [0, back]]) {
         const px = my.x + Math.cos(my.a + ang) * d, py = my.y + Math.sin(my.a + ang) * d;
         if (Common.hitsSolid(px, py, FT.r)) continue;
         my.car = { x: my.x, y: my.y, a: my.a }; my.foot = true; my.v = 0; my.x = px; my.y = py; return;
       }
-      banner = { text: 'No room to get out here', color: '#ffd54f' }; bannerUntil = performance.now() + 1200;
-    } else if (my.car && Math.hypot(my.x - my.car.x, my.y - my.car.y) < 130) {
+      hint('No room to get out here');
+    } else if (my.car && cd < 130) {
       my.x = my.car.x; my.y = my.car.y; my.a = my.car.a; my.v = 0; my.foot = false; my.car = null;
-    } else { banner = { text: 'Walk to your car and press E', color: '#ffd54f' }; bannerUntil = performance.now() + 1200; }
+    } else hint('Walk to your car or the base Striker and press E');
   }
   function drawCivCar(c, n) {
     const L = 34, Wd = 17, pal = CIV_COL[n.variant % 8];
@@ -525,7 +563,8 @@
   const BODY = { driver: ['#8a2a2a', '#b84a4a', '#561616'], scout: ['#d6d6d2', '#ffffff', '#9a9a96'], hacker: ['#363c45', '#5a626e', '#1c2026'], medic: ['#efefef', '#ffffff', '#b8b8b8'] };
 
   function drawCar(c, e, isMe, wreck) {
-    const R = ROLES[e.role], col = COMPANIES[e.co].color, L = R.len, Wd = R.wid, now = performance.now();
+    const R = unit(e), col = COMPANIES[e.co].color, L = R.len, Wd = R.wid, now = performance.now();
+    if (e.veh) { drawStriker(c, e, wreck); if (!wreck) drawTag(c, e, isMe, R, col, 52); return; }
     c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.scale(SC, SC);
     // soft shadow
     c.save(); c.rotate(-e.a); c.translate(5, 6); c.rotate(e.a); c.fillStyle = 'rgba(0,0,0,0.33)'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill(); c.restore();
@@ -569,11 +608,59 @@
     }
     c.restore();
     if (wreck) return;
+    drawTag(c, e, isMe, R, col, 42);
+  }
+  function drawTag(c, e, isMe, R, col, dy) {
     c.textAlign = 'center';
     c.font = 'bold 11px Trebuchet MS'; c.lineWidth = 3; c.strokeStyle = '#000'; c.fillStyle = isMe ? '#fff' : col;
-    c.strokeText(e.name || 'You', e.x, e.y - 42); c.fillText(e.name || 'You', e.x, e.y - 42);
+    c.strokeText(e.name || 'You', e.x, e.y - dy); c.fillText(e.name || 'You', e.x, e.y - dy);
     const hpMax = R.hp;
-    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 21, e.y - 37, 42, 6); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 20, e.y - 36, 40 * Math.max(0, e.hp) / hpMax, 4); }
+    if (e.hp < hpMax) { c.fillStyle = '#000'; c.fillRect(e.x - 21, e.y - dy + 5, 42, 6); c.fillStyle = e.hp / hpMax > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(e.x - 20, e.y - dy + 6, 40 * Math.max(0, e.hp) / hpMax, 4); }
+  }
+
+  // Striker: tracked hull, heavy cannon forward, missile pod (cone) in front of a curved slatted array at the rear
+  function drawStriker(c, e, wreck) {
+    const U = Common.VEHICLES.striker, col = COMPANIES[e.co].color, L = U.len, Wd = U.wid, tw = 10, now = performance.now();
+    c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.scale(SC, SC);
+    c.save(); c.rotate(-e.a); c.translate(6, 7); c.rotate(e.a); c.fillStyle = 'rgba(0,0,0,0.36)'; rr(c, -L / 2, -Wd / 2, L, Wd, 6); c.fill(); c.restore();
+    // tracks with links and road wheels
+    for (const sy of [-1, 1]) {
+      const ty = sy * (Wd / 2 - tw / 2);
+      c.fillStyle = wreck ? '#171615' : '#1a1c1f'; rr(c, -L / 2, ty - tw / 2, L, tw, 4.5); c.fill();
+      c.strokeStyle = 'rgba(0,0,0,0.85)'; c.lineWidth = 1; c.stroke();
+      c.strokeStyle = 'rgba(135,140,146,0.42)'; c.lineWidth = 1;
+      for (let x = -L / 2 + 3; x < L / 2 - 1; x += 3.2) { c.beginPath(); c.moveTo(x, ty - tw / 2 + 1); c.lineTo(x, ty + tw / 2 - 1); c.stroke(); }
+      c.fillStyle = wreck ? '#2a2927' : '#3b4046';
+      for (let k = 0; k < 5; k++) { c.beginPath(); c.arc(-L / 2 + 6.5 + k * (L - 13) / 4, ty, 2.7, 0, 6.3); c.fill(); }
+    }
+    // hull
+    const pal = wreck ? ['#2b2a28', '#3a3836', '#161514'] : ['#59663f', '#7a8a58', '#323b24'];
+    const hw = Wd - 2 * tw + 3, gr = c.createLinearGradient(0, -hw / 2, 0, hw / 2);
+    gr.addColorStop(0, pal[1]); gr.addColorStop(0.5, pal[0]); gr.addColorStop(1, pal[2]);
+    c.fillStyle = gr; rr(c, -L / 2 + 2, -hw / 2, L - 4, hw, 5); c.fill();
+    c.strokeStyle = 'rgba(0,0,0,0.7)'; c.lineWidth = 1; c.stroke();
+    if (wreck) { c.fillStyle = 'rgba(0,0,0,0.5)'; c.fillRect(-L * 0.25, -hw * 0.3, L * 0.5, hw * 0.6); c.restore(); return; }
+    c.fillStyle = col; c.globalAlpha = 0.9; c.fillRect(L * 0.27, -hw / 2 + 2, 5, hw - 4); c.fillRect(-L / 2 + 4, -hw / 2 + 1.5, 4, hw - 3); c.globalAlpha = 1;
+    // curved slatted array behind the pod
+    const px = -L * 0.06;
+    c.save(); c.translate(px, 0);
+    c.fillStyle = '#23272c'; c.beginPath(); c.arc(0, 0, 17, Math.PI * 0.64, Math.PI * 1.36); c.arc(0, 0, 10.5, Math.PI * 1.36, Math.PI * 0.64, true); c.closePath(); c.fill();
+    c.strokeStyle = '#8b949e'; c.lineWidth = 1;
+    for (let k = 0; k <= 7; k++) { const a = Math.PI * (0.68 + k * 0.0914); c.beginPath(); c.moveTo(Math.cos(a) * 11.5, Math.sin(a) * 11.5); c.lineTo(Math.cos(a) * 16, Math.sin(a) * 16); c.stroke(); }
+    c.restore();
+    // cannon
+    c.fillStyle = '#20242a'; rr(c, L * 0.02, -2.2, L * 0.6, 4.4, 1.5); c.fill();
+    c.fillStyle = '#343a42'; c.fillRect(L * 0.58, -3.4, 6, 6.8);
+    c.fillStyle = 'rgba(255,255,255,0.18)'; c.fillRect(L * 0.04, -1.6, L * 0.5, 1.1);
+    // turret ring + missile pod seen from above (the cone)
+    c.fillStyle = '#3b4251'; c.beginPath(); c.arc(px + 4, 0, 11, 0, 6.3); c.fill(); c.strokeStyle = col; c.lineWidth = 1.8; c.stroke();
+    const cg = c.createRadialGradient(px + 3, -2, 0.5, px + 4, 0, 8); cg.addColorStop(0, '#ffe9b0'); cg.addColorStop(0.45, '#d9d9d6'); cg.addColorStop(1, '#6a7078');
+    c.fillStyle = cg; c.beginPath(); c.arc(px + 4, 0, 7, 0, 6.3); c.fill(); c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 0.9; c.stroke();
+    c.fillStyle = '#e8541e'; c.beginPath(); c.arc(px + 4, 0, 2.1, 0, 6.3); c.fill();
+    // lights
+    const fl = Math.floor(now / 380) % 2; c.fillStyle = fl ? '#ffb84a' : '#7a4a10'; c.fillRect(-L / 2 + 1, -hw / 2 + 1, 2, 3); c.fillRect(-L / 2 + 1, hw / 2 - 4, 2, 3);
+    c.fillStyle = '#fff3b0'; c.fillRect(L / 2 - 3, -hw / 2 + 1, 2.5, 3.5); c.fillRect(L / 2 - 3, hw / 2 - 4.5, 2.5, 3.5);
+    c.restore();
   }
 
   // ---------- effects ----------
@@ -684,7 +771,7 @@
     const mates = [my, ...[...others.values()].filter((o) => o.co === my.co)];
     for (const m of mates) {
       if (m.alive === false) continue;
-      const r = ROLES[m.role].vision * (m.foot ? FT.vis : 1) * zoom * dpr;
+      const r = unit(m).vision * (m.foot ? FT.vis : 1) * zoom * dpr;
       const sx = ((m.x - camX) * zoom + innerWidth / 2) * dpr, sy = ((m.y - camY) * zoom + innerHeight / 2) * dpr;
       const gr = dimX.createRadialGradient(sx, sy, r * 0.6, sx, sy, r);
       gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
@@ -705,7 +792,7 @@
     if (!my) return;
 
     // input + physics (client authoritative for own car)
-    const R = ROLES[my.role];
+    const R = unit(my);
     let th = 0, st = 0;
     if (keys.has('w') || keys.has('arrowup')) th += 1;
     if (keys.has('s') || keys.has('arrowdown')) th -= 1;
@@ -738,7 +825,7 @@
       // soft collisions with visible cars
       for (const o of others.values()) {
         if (!o.alive || o.foot) continue;
-        const dx = my.x - o.x, dy = my.y - o.y, d = Math.hypot(dx, dy), rr = R.r + ROLES[o.role].r;
+        const dx = my.x - o.x, dy = my.y - o.y, d = Math.hypot(dx, dy), rr = R.r + unit(o).r;
         if (d < rr && d > 0.01) {
           const nx = my.x + (dx / d) * (rr - d), ny = my.y + (dy / d) * (rr - d);
           if (!Common.hitsSolid(nx, ny, R.r)) { my.x = nx; my.y = ny; }
@@ -747,7 +834,7 @@
       }
     } else my.v = 0;
     sendT -= dt;
-    if (sendT <= 0) { sendT = 0.05; send({ t: 'st', x: my.x, y: my.y, a: my.a, v: my.v, f: my.alive && firing ? 1 : 0, ft: my.foot ? 1 : 0, cx: my.car ? my.car.x : 0, cy: my.car ? my.car.y : 0, ca: my.car ? my.car.a : 0 }); }
+    if (sendT <= 0) { sendT = 0.05; send({ t: 'st', ep: my.ep | 0, x: my.x, y: my.y, a: my.a, v: my.v, f: my.alive && firing ? 1 : 0, ft: my.foot ? 1 : 0, cx: my.car ? my.car.x : 0, cy: my.car ? my.car.y : 0, ca: my.car ? my.car.a : 0 }); }
 
     // interpolate others
     for (const o of others.values()) {
@@ -790,9 +877,9 @@
       ctx.globalCompositeOperation = 'lighter';
       const tr = ctx.createLinearGradient(bx, by, bx - ux * 70, by - uy * 70);
       tr.addColorStop(0, 'rgba(255,200,90,0.9)'); tr.addColorStop(1, 'rgba(255,90,0,0)');
-      ctx.strokeStyle = tr; ctx.lineWidth = 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - ux * 70, by - uy * 70); ctx.stroke();
-      const gl = ctx.createRadialGradient(bx, by, 0, bx, by, 16); gl.addColorStop(0, 'rgba(255,255,220,1)'); gl.addColorStop(1, 'rgba(255,170,60,0)');
-      ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(bx, by, 16, 0, 6.3); ctx.fill();
+      ctx.strokeStyle = tr; ctx.lineWidth = b[6] ? 11 : 6; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - ux * (b[6] ? 120 : 70), by - uy * (b[6] ? 120 : 70)); ctx.stroke();
+      const gl = ctx.createRadialGradient(bx, by, 0, bx, by, b[6] ? 26 : 16); gl.addColorStop(0, 'rgba(255,255,220,1)'); gl.addColorStop(1, 'rgba(255,170,60,0)');
+      ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(bx, by, b[6] ? 26 : 16, 0, 6.3); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = b[4] === 4 ? '#7fb8ff' : COMPANIES[b[4]].color; ctx.beginPath(); ctx.arc(bx, by, 3, 0, 6.3); ctx.fill();
     }
@@ -821,10 +908,21 @@
     for (const n of npcs.values()) { if (n.type === 2) drawHeadlights(ctx, n); }
     for (const w of wrecks) drawCar(ctx, w, false, true);
     for (const n of npcs.values()) { if (n.type === 0) drawCivCar(ctx, n); else if (n.type === 2) drawCop(ctx, n, now); }
+    for (const t of tanks) { // base Strikers standing empty (also mine while I step out and the server confirms)
+      if (t[6] && !(t[6] === my.id && my.foot)) continue;
+      drawCar(ctx, { x: t[1], y: t[2], a: t[3], co: t[4], role: 'driver', veh: 'striker', hp: 9999, v: 0, name: ' ' }, false);
+      if (t[5] < Common.VEHICLES.striker.hp) { const f = t[5] / Common.VEHICLES.striker.hp; ctx.fillStyle = '#000'; ctx.fillRect(t[1] - 21, t[2] - 52, 42, 6); ctx.fillStyle = f > 0.4 ? '#66ff66' : '#ff5252'; ctx.fillRect(t[1] - 20, t[2] - 51, 40 * f, 4); }
+      if (my.alive && !my.veh && t[4] === my.co && Math.hypot(my.x - t[1], my.y - t[2]) < BOARD) {
+        const pu = 0.6 + 0.4 * Math.sin(now / 160);
+        ctx.strokeStyle = `rgba(255,235,120,${pu})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(t[1], t[2], 62, 0, 6.3); ctx.stroke();
+        ctx.fillStyle = '#000'; ctx.fillRect(t[1] - 12, t[2] - 92, 24, 20); ctx.fillStyle = '#ffe97a'; ctx.font = 'bold 15px Trebuchet MS'; ctx.textAlign = 'center'; ctx.fillText('E', t[1], t[2] - 77);
+        ctx.font = 'bold 11px Trebuchet MS'; ctx.lineWidth = 3; ctx.strokeStyle = '#000'; ctx.fillStyle = '#fff'; ctx.strokeText('STRIKER', t[1], t[2] - 97); ctx.fillText('STRIKER', t[1], t[2] - 97);
+      }
+    }
     for (const q of parked.values()) drawCar(ctx, { x: q[0], y: q[1], a: q[2], co: q[3], role: q[4], hp: 9999, v: 0, name: ' ' }, false);
-    if (my.alive && my.foot && my.car) {
+    if (my.alive && (my.foot || my.veh) && my.car) {
       drawCar(ctx, { ...my.car, co: my.co, role: my.role, hp: 9999, v: 0, name: ' ' }, false);
-      if (Math.hypot(my.x - my.car.x, my.y - my.car.y) < 130) {
+      if (my.foot && Math.hypot(my.x - my.car.x, my.y - my.car.y) < 130) {
         const pu = 0.6 + 0.4 * Math.sin(now / 160);
         ctx.strokeStyle = `rgba(255,235,120,${pu})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(my.car.x, my.car.y, 46, 0, 6.3); ctx.stroke();
         ctx.fillStyle = '#000'; ctx.fillRect(my.car.x - 12, my.car.y - 66, 24, 20); ctx.fillStyle = '#ffe97a'; ctx.font = 'bold 15px Trebuchet MS'; ctx.textAlign = 'center'; ctx.fillText('E', my.car.x, my.car.y - 51);
@@ -858,7 +956,7 @@
   function updateHud() {
     $('stars').textContent = wanted ? '\u2605'.repeat(wanted) + '\u2606'.repeat(4 - wanted) : '';
     document.body.classList.toggle('wanted', wanted > 0);
-    $('hpBar').style.width = Math.max(0, my.hp / ROLES[my.role].hp * 100) + '%';
+    $('hpBar').style.width = Math.max(0, Math.min(100, my.hp / unit(my).hp * 100)) + '%';
     if (banner) { const b = $('banner'); b.textContent = banner.text; b.style.color = banner.color; b.classList.toggle('hidden', performance.now() > bannerUntil); }
     else $('banner').classList.add('hidden');
     // capture indicator: any known HQ within radius
@@ -879,8 +977,8 @@
       const h = hqState.find((x) => x[0] === c.id);
       return h ? `<div style="color:${COMPANIES[h[1]].color}">${c.where}: ${COMPANIES[h[1]].name}${h[2] > 0 ? ' (' + h[2] + '%)' : ''}</div>` : `<div style="color:#777">??? unexplored</div>`;
     }).join('');
-    const mates = [{ name: $('name').value + ' (you)', role: my.role, hp: my.hp, alive: my.alive }, ...[...others.values()].filter((o) => o.co === my.co)];
-    rosterEl.innerHTML = mates.map((m) => `<div class="r"><span class="dot" style="background:${m.alive ? COMPANIES[my.co].color : '#555'}"></span>${m.name} · ${ROLES[m.role].name} · ${m.alive ? Math.round(m.hp) : 'down'}</div>`).join('');
+    const mates = [{ name: $('name').value + ' (you)', role: my.role, veh: my.veh, hp: my.hp, alive: my.alive }, ...[...others.values()].filter((o) => o.co === my.co)];
+    rosterEl.innerHTML = mates.map((m) => `<div class="r"><span class="dot" style="background:${m.alive ? COMPANIES[my.co].color : '#555'}"></span>${m.name} · ${m.veh ? 'Striker' : ROLES[m.role].name} · ${m.alive ? Math.round(m.hp) : 'down'}</div>`).join('');
   }
 
   function drawMini(now) {
@@ -895,6 +993,7 @@
       mctx.fillStyle = COMPANIES[h[1]].color; mctx.fillRect(x - 4, y - 4, 8, 8); mctx.strokeStyle = '#000'; mctx.strokeRect(x - 4, y - 4, 8, 8);
     }
     for (const p of pings) { const [x, y] = P(p.x, p.y); mctx.strokeStyle = PING_COL[p.k]; mctx.lineWidth = 2; mctx.beginPath(); mctx.arc(x, y, 5 + ((now - p.t) / 200) % 6, 0, 6.3); mctx.stroke(); }
+    for (const t of tanks) { if (t[4] !== my.co || t[6]) continue; const [x, y] = P(t[1], t[2]); mctx.fillStyle = COMPANIES[t[4]].color; mctx.fillRect(x - 3, y - 2, 6, 4); mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.strokeRect(x - 3, y - 2, 6, 4); }
     for (const o of others.values()) { if (!o.alive) continue; const [x, y] = P(o.x, o.y); mctx.fillStyle = COMPANIES[o.co].color; mctx.beginPath(); mctx.arc(x, y, o.co === my.co ? 2.5 : 3, 0, 6.3); mctx.fill(); if (o.co !== my.co) { mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.stroke(); } }
     for (const n of npcs.values()) if (n.type === 2) { const [x, y] = P(n.x, n.y); mctx.fillStyle = Math.floor(performance.now() / 200) % 2 ? '#ff3b30' : '#3b6cff'; mctx.fillRect(x - 2.5, y - 2.5, 5, 5); mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.strokeRect(x - 2.5, y - 2.5, 5, 5); }
     const [mx, my2] = P(my.x, my.y); mctx.fillStyle = '#fff'; mctx.beginPath(); mctx.arc(mx, my2, 3.5, 0, 6.3); mctx.fill();
@@ -902,5 +1001,5 @@
   }
 
   requestAnimationFrame(frame);
-  window.__tp = { get my() { return my; }, get others() { return others; } }; // debug hook
+  window.__tp = { get my() { return my; }, get others() { return others; }, get tanks() { return tanks; } }; // debug hook
 })();
