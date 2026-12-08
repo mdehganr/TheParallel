@@ -12,6 +12,14 @@
 <div id="siren"></div>
 <div id="stars"></div>
 
+<div id="topbar" class="hidden"></div>
+<div id="infra" class="hidden">
+  <div id="infraHead">Infrastructure</div>
+  <div id="infraList"></div>
+  <div id="infraFoot">Build near your HQ &middot; <b>X</b> demolish nearest</div>
+</div>
+<div id="buildbar" class="hidden"><span id="buildMsg"></span><button id="bRot">&#8635; Rotate (R)</button><button id="bPlace">Place</button><button id="bCancel">Cancel (Esc)</button></div>
+
 <div id="hud" class="hidden">
   <div id="me"><span id="meCo"></span> <span id="meRole"></span></div>
   <div class="bar"><div id="hpBar"></div></div>
@@ -22,7 +30,7 @@
 <div id="capture" class="hidden"><div id="capLabel"></div><div class="bar big"><div id="capBar"></div></div></div>
 <div id="banner" class="hidden"></div>
 <canvas id="mini" class="hidden" width="190" height="190"></canvas>
-<div id="help" class="hidden">WASD / arrows drive &middot; E get in / out of car, or board your base Striker (big gun) &middot; SPACE fire &middot; 1 2 3 ping (go / attack / help) &middot; ENTER team chat</div>
+<div id="help" class="hidden">WASD / arrows drive &middot; E get in / out of car, or board your base Striker (big gun) &middot; 4-7 build &middot; SPACE fire &middot; 1 2 3 ping (go / attack / help) &middot; ENTER team chat</div>
 <input id="chat" class="hidden" maxlength="80" placeholder="Team chat…">
 <div id="touch" class="hidden">
   <div id="stick"><div id="nub"></div></div>
@@ -44,6 +52,7 @@
   <div id="err"></div>
 </div>
 <script src="/shared/common.js"></script>
+<script src="icons.js"></script>
 <script src="client.js"></script>
 </body>
 </html>

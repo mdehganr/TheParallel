@@ -2,7 +2,7 @@
 html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:"Trebuchet MS",Verdana,sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
 canvas#game{position:fixed;inset:0;width:100%;height:100%;display:block}
 .hidden{display:none!important}
-#hud{position:fixed;left:12px;top:12px;width:250px;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000;font-weight:bold;font-size:14px}
+#hud{position:fixed;left:12px;top:84px;width:250px;text-shadow:1px 1px 0 #000,-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000;font-weight:bold;font-size:14px}
 #me{font-size:16px;margin-bottom:4px}
 .bar{height:12px;background:#111;border:2px solid #000;border-radius:2px;overflow:hidden}
 .bar>div{height:100%;width:100%;background:linear-gradient(#7cff7c,#1f9d1f)}
@@ -14,7 +14,7 @@ canvas#game{position:fixed;inset:0;width:100%;height:100%;display:block}
 #feed{margin-top:8px;font-size:12px;line-height:1.35}
 #feed div{margin-bottom:2px;opacity:.95}
 #feed .good{color:#9dff9d}#feed .bad{color:#ff8a80}#feed .big{color:#ffe082;font-size:13px}#feed .discover{color:#80d8ff}#feed .chat{color:#fff}#feed .team{color:#ccc}
-#hqs{position:fixed;right:12px;top:12px;text-align:right;font-size:13px;font-weight:bold;text-shadow:1px 1px 0 #000,-1px -1px 0 #000}
+#hqs{position:fixed;right:262px;top:84px;text-align:right;font-size:13px;font-weight:bold;text-shadow:1px 1px 0 #000,-1px -1px 0 #000}
 #hqs div{margin-bottom:2px}
 #capture{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);text-align:center;font-weight:bold;text-shadow:1px 1px 0 #000}
 #banner{position:fixed;left:0;right:0;top:35%;text-align:center;font-size:44px;font-weight:900;letter-spacing:2px;text-shadow:3px 3px 0 #000;pointer-events:none}
@@ -35,13 +35,43 @@ input{padding:8px;margin-left:6px;background:#111;color:#fff;border:1px solid #6
 h3{margin:18px 0 8px;color:#ffd54f;font-size:14px;letter-spacing:2px;text-transform:uppercase}
 #cos,#roles{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 .card{width:190px;padding:10px;border:2px solid #444;border-radius:4px;background:#111;cursor:pointer;text-align:left;font-size:12px;color:#bbb}
+.card .pt{float:right;width:48px;height:48px;margin-left:6px;background:radial-gradient(#2a2f38,#101216);border-radius:4px}
 .card b{display:block;font-size:15px;margin-bottom:2px}
 .card.sel{border-color:#fff;background:#222;color:#fff}
 .card.off{opacity:.35;pointer-events:none}
 #go{margin-top:22px;padding:14px 44px;font-size:20px;font-weight:bold;letter-spacing:3px;background:#d32f2f;color:#fff;border:3px solid #fff;border-radius:4px;cursor:pointer}
 #err{color:#ff8a80;margin-top:10px;min-height:20px}
 #vignette{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 58%,rgba(0,0,0,.42) 100%)}
-#stars{position:fixed;left:50%;top:10px;transform:translateX(-50%);font-size:34px;letter-spacing:6px;color:#ffd54f;text-shadow:2px 2px 0 #000,-1px -1px 0 #000;pointer-events:none}
+#stars{position:fixed;left:50%;top:76px;transform:translateX(-50%);font-size:34px;letter-spacing:6px;color:#ffd54f;text-shadow:2px 2px 0 #000,-1px -1px 0 #000;pointer-events:none}
 #siren{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 120px 20px rgba(255,0,0,.55)}
 body.wanted #siren{opacity:1;animation:siren .7s steps(1) infinite}
 @keyframes siren{0%{box-shadow:inset 0 0 140px 30px rgba(255,20,20,.55)}50%{box-shadow:inset 0 0 140px 30px rgba(30,80,255,.55)}}
+
+/* ---- resource bar (top) ---- */
+#topbar{position:fixed;left:0;right:0;top:0;height:72px;display:flex;justify-content:space-evenly;align-items:center;background:linear-gradient(#14171c,#0b0d10);border-bottom:3px solid #000;box-shadow:0 2px 0 #3a414c,0 6px 14px rgba(0,0,0,.5);z-index:5;pointer-events:none}
+#topbar .res{display:flex;flex-direction:column;align-items:center;min-width:92px;line-height:1}
+#topbar .res svg{width:30px;height:30px;margin-bottom:2px}
+#topbar .res .lb{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#aab2bd;font-weight:bold}
+#topbar .res .v{font-size:19px;font-weight:900;margin-top:2px;color:#fff;text-shadow:1px 1px 0 #000;font-variant-numeric:tabular-nums}
+#topbar .res.pop .v{color:#ffe082}
+/* ---- infrastructure panel (right) ---- */
+#infra{position:fixed;right:12px;top:84px;width:238px;background:linear-gradient(#171a20,#0e1014);border:3px solid #000;border-radius:4px;box-shadow:0 0 0 2px #3a414c,0 8px 20px rgba(0,0,0,.55);z-index:5}
+#infraHead{padding:11px 0 10px;text-align:center;font-weight:bold;font-size:17px;letter-spacing:1px;border-bottom:3px solid #000;box-shadow:0 1px 0 #3a414c}
+#infraList{padding:8px 10px 4px}
+.item{display:flex;align-items:center;gap:12px;padding:7px;margin-bottom:6px;border:2px solid transparent;border-radius:4px;cursor:pointer;position:relative}
+.item:hover{background:#1d222a;border-color:#3a414c}
+.item.sel{background:#262c36;border-color:#ffd54f}
+.item.no{opacity:.45}
+.item .ico{width:62px;height:62px;flex:none;border:2px solid #000;border-radius:5px;background:linear-gradient(#2b323d,#1a1e25);box-shadow:inset 0 0 0 1px #4b5565;display:flex;align-items:center;justify-content:center}
+.item .ico svg{width:46px;height:46px}
+.item .nm{font-weight:bold;font-size:16px;line-height:1.1}
+.item .cost{font-size:11px;color:#b8c0cc;margin-top:4px;display:flex;flex-wrap:wrap;gap:2px 7px;font-variant-numeric:tabular-nums}
+.item .cost span.lack{color:#ff8a80}
+.item .cost svg{width:11px;height:11px;vertical-align:-1px;margin-right:2px}
+.item .key{position:absolute;right:6px;top:4px;font-size:10px;color:#7d8794;font-weight:bold}
+#infraFoot{padding:6px 10px 9px;font-size:10px;color:#8b94a1;text-align:center}
+#buildbar{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px 12px;background:rgba(10,12,16,.92);border:2px solid #ffd54f;border-radius:6px;z-index:6;font-size:13px;font-weight:bold}
+#buildbar button{padding:7px 12px;background:#262c36;color:#fff;border:2px solid #4b5565;border-radius:4px;font-weight:bold;cursor:pointer;font-size:12px}
+#buildbar #bPlace{background:#2e7d32;border-color:#81c784}
+#buildMsg.bad{color:#ff8a80}
+@media (max-height:760px){#infra{width:208px}.item{padding:4px;margin-bottom:3px}.item .ico{width:50px;height:50px}.item .ico svg{width:38px;height:38px}#infraFoot{display:none}#hqs{right:232px}}

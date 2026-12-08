@@ -34,7 +34,8 @@
     Object.entries(ROLES).forEach(([k, r]) => {
       const el = document.createElement('div');
       el.className = 'card' + (selRole === k ? ' sel' : '');
-      el.innerHTML = `<b>${r.name}</b>${r.blurb}<br>HP ${r.hp} · Speed ${r.max} · Sight ${r.vision}`;
+      el.innerHTML = `<canvas class="pt" width="64" height="64"></canvas><b>${r.name}</b>${r.blurb}<br>HP ${r.hp} · Speed ${r.max} · Sight ${r.vision}`;
+      drawPerson(el.firstChild.getContext('2d'), { co: selCo, role: k, x: 32, y: 34, a: -Math.PI / 2, sc: 2.9, walk: 0 }, false, true);
       el.onclick = () => { selRole = k; renderLobby(counts); };
       $('roles').appendChild(el);
     });
@@ -55,6 +56,52 @@
   const keys = new Set();
   let fireHeld = false, touchStick = { x: 0, y: 0 }, mouse = { x: 0, y: 0 };
   let banner = null, bannerUntil = 0, shake = 0;
+
+  // ---------- resources + infrastructure ----------
+  const SD = Common.SDEFS, RESK = Common.RES;
+  const structs = new Map(); // id -> {id,k,co,x,y,a,hp,max,ta,tta}
+  let res = [0, 0, 0, 0, 0], resShown = [-1, -1, -1, -1, -1];
+  let buildKind = null, buildAng = 0, ghost = null; // ghost: {x, y, a, why}
+  const syncStructs = () => Common.setStructs([...structs.values()]);
+  $('topbar').innerHTML = RESK.map((k) => `<div class="res" id="res-${k}">${Icons[k]}<span class="lb">${Common.RES_NAME[k]}</span><span class="v">0</span></div>`).join('');
+  $('infraList').innerHTML = Common.SORDER.map((k, i) => `<div class="item" data-k="${k}" title="${SD[k].blurb}"><div class="ico">${Icons[k]}</div><div><div class="nm">${SD[k].name}</div><div class="cost">${Object.entries(SD[k].cost).map(([r, v]) => `<span data-r="${r}" data-v="${v}">${Icons[r]}${v}</span>`).join('')}</div></div><span class="key">${i + 4}</span></div>`).join('');
+  function selectBuild(k) {
+    buildKind = buildKind === k ? null : k;
+    document.querySelectorAll('#infraList .item').forEach((el) => el.classList.toggle('sel', el.dataset.k === buildKind));
+    $('buildbar').classList.toggle('hidden', !buildKind);
+  }
+  document.querySelectorAll('#infraList .item').forEach((el) => { el.onclick = () => selectBuild(el.dataset.k); });
+  const rotateGhost = () => { buildAng = (buildAng + Math.PI / 4) % (Math.PI * 2); };
+  $('bRot').onclick = rotateGhost; $('bCancel').onclick = () => selectBuild(null); $('bPlace').onclick = () => placeNow();
+  function placeNow() {
+    if (!buildKind || !my || !my.alive || !ghost) return;
+    if (ghost.why) { $('buildMsg').textContent = ghost.why; return; }
+    send({ t: 'build', k: buildKind, x: ghost.x, y: ghost.y, a: ghost.a });
+  }
+  function ownedHqs() { return hqState.filter((h) => h[1] === my.co).map((h) => { const g = Common.hqGeom(COMPANIES[h[0]]); return { x: g.cx, y: g.cy }; }); }
+  const canAfford = (D) => Object.entries(D.cost).every(([r, v]) => res[RESK.indexOf(r)] >= v);
+  function updateGhost() {
+    ghost = null;
+    if (!buildKind || !my || !my.alive) return;
+    const D = SD[buildKind], w = screenToWorld(mouse.x, mouse.y);
+    let x = Math.round(w.x / 20) * 20, y = Math.round(w.y / 20) * 20, a = buildKind === 'mine' ? 0 : buildAng;
+    if (buildKind !== 'mine') for (const s of structs.values()) { // click walls together end to end
+      if (s.co !== my.co || s.k === 'mine') continue;
+      const da = Math.abs(Math.atan2(Math.sin(s.a - a), Math.cos(s.a - a)));
+      if (da > 0.01 && Math.abs(da - Math.PI) > 0.01) continue;
+      const sw = SD[s.k].w / 2 + D.w / 2, ca = Math.cos(s.a), sa = Math.sin(s.a);
+      for (const sg of [-1, 1]) { const cx = s.x + ca * sw * sg, cy = s.y + sa * sw * sg; if (Math.hypot(w.x - cx, w.y - cy) < 50) { x = cx; y = cy; } }
+    }
+    let why = Common.canPlace(buildKind, x, y, a, my.co, { list: [...structs.values()], hqs: ownedHqs(), dead: destroyed });
+    if (!why) for (const [r, v] of Object.entries(D.cost)) if (res[RESK.indexOf(r)] < v) { why = `Need ${v} ${Common.RES_NAME[r]}`; break; }
+    ghost = { x, y, a, why };
+    const m = $('buildMsg'); m.textContent = why || `${D.name}: click to place`; m.classList.toggle('bad', !!why);
+  }
+  function demolishNear() {
+    let best = null, bd = 450;
+    for (const s of structs.values()) { const d = Math.hypot(s.x - my.x, s.y - my.y); if (s.co === my.co && d < bd) { bd = d; best = s; } }
+    if (best) send({ t: 'demo', id: best.id }); else hint('No structure of yours nearby');
+  }
 
   // fog mask + minimap
   const fogC = document.createElement('canvas'); fogC.width = W; fogC.height = H;
@@ -102,7 +149,7 @@
         my = Object.assign(my || { x: 0, y: 0, a: 0, v: 0, hp: 100, alive: true }, { id: m.id, co: m.co, role: m.role });
         if (first) {
           $('lobby').classList.add('hidden');
-          ['hud', 'hqs', 'mini', 'help'].forEach((i) => $(i).classList.remove('hidden'));
+          ['hud', 'hqs', 'mini', 'help', 'topbar', 'infra'].forEach((i) => $(i).classList.remove('hidden'));
           if ('ontouchstart' in window) $('touch').classList.remove('hidden');
         }
         $('meCo').textContent = COMPANIES[my.co].name; $('meCo').style.color = COMPANIES[my.co].color;
@@ -128,6 +175,11 @@
         else { my.veh = null; my.tid = 0; if (my.exitSpot) { my.x = my.exitSpot.x; my.y = my.exitSpot.y; my.foot = true; my.v = 0; } my.exitSpot = null; }
         break;
       }
+      case 'bl': {
+        const old = new Map(structs); structs.clear();
+        for (const [id, k, co, x, y, a, hp, max] of m.l) { const o = old.get(id); structs.set(id, { id, k, co, x, y, a, hp, max, ta: o ? o.ta : a, tta: o ? o.tta : a }); }
+        syncStructs(); break;
+      }
       case 's': snapshot(m); break;
       case 'bx': destroyed.add(m.i); Common.setDead(destroyed); invalidateBuilding(m.i); bdmg.delete(m.i); break;
       case 'bxs': destroyed.clear(); m.l.forEach((i) => destroyed.add(i)); Common.setDead(destroyed); chunks.clear(); bdmg.clear(); npcs.clear(); break;
@@ -151,6 +203,8 @@
       Object.assign(o, { id, tx: x, ty: y, ta: a, hp, co, role, name, alive: !!alive, v, foot: !!foot, veh: veh ? 'striker' : null });
     }
     for (const id of [...others.keys()]) if (!seen.has(id)) others.delete(id);
+    if (m.r) res = m.r;
+    for (const [id, hp, ta] of (m.sd || [])) { const o = structs.get(id); if (o) { o.hp = hp; o.tta = ta; } }
     tanks = m.tk || [];
     parked = new Map((m.pk || []).filter((q) => !my || q[0] !== my.id).map((q) => [q[0], q.slice(1)]));
     const nowT = performance.now(), cur = new Map();
@@ -206,11 +260,20 @@
     if (e.key === 'Enter') { $('chat').classList.remove('hidden'); $('chat').focus(); e.preventDefault(); return; }
     if (['1', '2', '3'].includes(e.key)) { const w = screenToWorld(mouse.x, mouse.y); send({ t: 'ping', x: w.x, y: w.y, k: +e.key - 1 }); }
     if (e.key.toLowerCase() === 'e' && !e.repeat) toggleCar();
+    if (['4', '5', '6', '7'].includes(e.key)) selectBuild(Common.SORDER[+e.key - 4]);
+    if (e.key === 'Escape' && buildKind) selectBuild(null);
+    if (e.key.toLowerCase() === 'r' && buildKind && !e.repeat) rotateGhost();
+    if (e.key.toLowerCase() === 'x' && !e.repeat) demolishNear();
     keys.add(e.key.toLowerCase());
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase())) e.preventDefault();
   });
   addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
   addEventListener('blur', () => keys.clear());
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!my || e.button) return;
+    mouse.x = e.clientX; mouse.y = e.clientY;
+    if (buildKind && e.pointerType === 'mouse') { updateGhost(); placeNow(); }
+  });
   canvas.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.moved = true; });
   canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!my) return; const w = screenToWorld(e.clientX, e.clientY); send({ t: 'ping', x: w.x, y: w.y, k: 0 }); });
 
@@ -401,9 +464,84 @@
   const SHIRT = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#ecf0f1', '#9b59b6', '#e67e22', '#34495e'];
 
   const SC = Common.SCALE, FT = Common.FOOT;
-  function drawPerson(c, e, isMe) {
+  function drawStruct(c, s, now, tint) {
+    const D = SD[s.k], hw = D.w / 2, hh = D.h / 2, col = COMPANIES[s.co].color;
+    c.save(); c.translate(s.x, s.y); c.rotate(s.a);
+    if (s.k === 'wall' || s.k === 'armed') {
+      const armed = s.k === 'armed';
+      c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(-hw + 4, -hh + 6, D.w, D.h);
+      const g = c.createLinearGradient(0, -hh, 0, hh);
+      g.addColorStop(0, armed ? '#8c98a6' : '#bdb9ae'); g.addColorStop(0.5, armed ? '#5f6a77' : '#9d998e'); g.addColorStop(1, armed ? '#404953' : '#716d64');
+      c.fillStyle = g; c.fillRect(-hw, -hh, D.w, D.h);
+      c.strokeStyle = 'rgba(0,0,0,0.33)'; c.lineWidth = 1.4;
+      for (let x = -hw + 20; x < hw; x += 20) { c.beginPath(); c.moveTo(x, -hh); c.lineTo(x, hh); c.stroke(); }
+      c.beginPath(); c.moveTo(-hw, 0); c.lineTo(hw, 0); c.stroke();
+      c.fillStyle = col; c.fillRect(-hw, -hh, D.w, 5); c.fillStyle = 'rgba(255,255,255,0.35)'; c.fillRect(-hw, -hh + 5, D.w, 2);
+      c.strokeStyle = '#000'; c.lineWidth = 2.5; c.strokeRect(-hw, -hh, D.w, D.h);
+      const lost = s.max ? 1 - s.hp / s.max : 0;
+      if (lost > 0.25) { c.strokeStyle = 'rgba(0,0,0,0.65)'; c.lineWidth = 2; for (let k = 0; k < Math.floor(lost * 7); k++) { const x0 = (Common.hash(s.id | 0, k, 81) - 0.5) * D.w * 0.9, y0 = (Common.hash(k, s.id | 0, 82) - 0.5) * D.h; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x0 + (Common.hash(k, 3, 83) - 0.5) * 30, y0 + (Common.hash(k, 4, 84) - 0.5) * 20); c.stroke(); } }
+      if (armed) {
+        c.save(); c.rotate(s.ta - s.a);
+        c.fillStyle = '#2b3138'; c.beginPath(); c.arc(0, 0, 15, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 2; c.stroke();
+        c.strokeStyle = col; c.lineWidth = 3; c.beginPath(); c.arc(0, 0, 12.5, 0, 6.3); c.stroke();
+        c.fillStyle = '#1b1f24'; c.fillRect(6, -3.6, 34, 7.2); c.fillStyle = '#4a525c'; c.fillRect(6, -3.6, 34, 2); c.fillStyle = '#0d0f12'; c.fillRect(36, -4.8, 6, 9.6);
+        c.fillStyle = '#c0352f'; c.beginPath(); c.arc(0, 0, 5.5, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1.4; c.stroke();
+        c.restore();
+      }
+    } else if (s.k === 'moat') {
+      const ins = 9;
+      c.fillStyle = '#7d6a45'; c.fillRect(-hw, -hh, D.w, D.h);
+      c.fillStyle = 'rgba(0,0,0,0.18)'; for (let x = -hw + 6; x < hw; x += 17) { c.fillRect(x, -hh + 2, 6, 3); c.fillRect(x + 7, hh - 5, 6, 3); }
+      const gw = c.createLinearGradient(0, -hh, 0, hh); gw.addColorStop(0, '#2c76ad'); gw.addColorStop(0.5, '#4299d4'); gw.addColorStop(1, '#245f8c');
+      c.fillStyle = gw; c.fillRect(-hw, -hh + ins, D.w, D.h - ins * 2);
+      c.strokeStyle = 'rgba(225,244,255,0.55)'; c.lineWidth = 2;
+      for (let r = 0; r < 3; r++) { const yy = -hh + ins + 11 + r * 14; c.beginPath(); for (let x = -hw; x <= hw; x += 8) { const y2 = yy + Math.sin(now / 500 + (x + s.x) * 0.09 + r) * 2; if (x === -hw) c.moveTo(x, y2); else c.lineTo(x, y2); } c.stroke(); }
+      c.strokeStyle = 'rgba(35,24,8,0.8)'; c.lineWidth = 3; c.beginPath(); c.moveTo(-hw, -hh + ins); c.lineTo(hw, -hh + ins); c.moveTo(-hw, hh - ins); c.lineTo(hw, hh - ins); c.stroke();
+      c.fillStyle = col; c.fillRect(-hw, -hh, D.w, 3); c.fillRect(-hw, hh - 3, D.w, 3);
+    } else { // mine
+      c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.arc(4, 6, hw, 0, 6.3); c.fill();
+      const dg = c.createRadialGradient(0, 0, 8, 0, 0, hw); dg.addColorStop(0, '#82694a'); dg.addColorStop(1, '#4d3c28');
+      c.fillStyle = dg; c.beginPath(); c.arc(0, 0, hw, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 2.5; c.stroke();
+      const pg = c.createRadialGradient(0, 0, 4, 0, 0, 29); pg.addColorStop(0, '#050403'); pg.addColorStop(1, '#2b2218');
+      c.fillStyle = pg; c.beginPath(); c.arc(0, 0, 29, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 2; c.stroke();
+      c.strokeStyle = '#a07b48'; c.lineWidth = 3; c.beginPath(); c.moveTo(-hw + 2, -5); c.lineTo(-24, -5); c.moveTo(-hw + 2, 5); c.lineTo(-24, 5); c.stroke();
+      c.strokeStyle = '#3d2f1e'; c.lineWidth = 6; c.beginPath(); c.moveTo(-31, -31); c.lineTo(31, 31); c.moveTo(31, -31); c.lineTo(-31, 31); c.stroke();
+      c.strokeStyle = '#6a5233'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#c9a227'; c.beginPath(); c.arc(0, 0, 11, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 2; c.stroke();
+      c.strokeStyle = '#6e5611'; c.lineWidth = 2; for (let k = 0; k < 4; k++) { const an = k * Math.PI / 2 + now / 420; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(an) * 9, Math.sin(an) * 9); c.stroke(); }
+      c.fillStyle = '#ffd54f'; for (let k = 0; k < 5; k++) { c.beginPath(); c.arc((Common.hash(k, 5, 91) - 0.5) * 70, (Common.hash(5, k, 92) - 0.5) * 70 + 10, 2.2, 0, 6.3); c.fill(); }
+      c.fillStyle = col; c.fillRect(hw - 22, -hw + 8, 14, 14); c.strokeStyle = '#000'; c.lineWidth = 2; c.strokeRect(hw - 22, -hw + 8, 14, 14);
+      if (!tint) { c.save(); c.globalCompositeOperation = 'lighter'; const gl = c.createRadialGradient(0, 0, 0, 0, 0, 44); gl.addColorStop(0, `rgba(255,205,60,${0.22 + 0.1 * Math.sin(now / 300)})`); gl.addColorStop(1, 'rgba(255,160,0,0)'); c.fillStyle = gl; c.beginPath(); c.arc(0, 0, 44, 0, 6.3); c.fill(); c.restore(); }
+    }
+    if (tint) { c.globalAlpha *= 0.45; c.fillStyle = tint; if (s.k === 'mine') { c.beginPath(); c.arc(0, 0, hw, 0, 6.3); c.fill(); } else c.fillRect(-hw, -hh, D.w, D.h); }
+    c.restore();
+    if (!tint && D.hp && s.hp < s.max) {
+      const f = Math.max(0, s.hp / s.max); c.fillStyle = '#000'; c.fillRect(s.x - 26, s.y - 40, 52, 7); c.fillStyle = f > 0.4 ? '#66ff66' : '#ff5252'; c.fillRect(s.x - 25, s.y - 39, 50 * f, 5);
+    }
+  }
+  // role looks: a top-down head / gear layer drawn on the person sprite (forward = +x)
+  function drawGear(c, role, col) {
+    if (role === 'driver') { // armoured vest, shoulder plates, visored helmet
+      c.fillStyle = '#3a4047'; c.fillRect(-3, -10.8, 6, 3.4); c.fillRect(-3, 7.4, 6, 3.4);
+      c.fillStyle = '#4b525a'; c.beginPath(); c.arc(0, 0, 5.3, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 0.7; c.stroke();
+      c.fillStyle = '#8fd3ff'; c.beginPath(); c.moveTo(1.2, -3.6); c.lineTo(5, -2.4); c.lineTo(5, 2.4); c.lineTo(1.2, 3.6); c.closePath(); c.fill();
+    } else if (role === 'scout') { // peaked cap, binoculars on the chest
+      c.fillStyle = '#1d1d1d'; c.fillRect(2.4, -5.2, 3.6, 2.6); c.fillRect(2.4, 2.6, 3.6, 2.6);
+      c.fillStyle = '#ece6cc'; c.beginPath(); c.arc(0, 0, 4.7, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 0.6; c.stroke();
+      c.fillStyle = '#2a2a2a'; c.fillRect(3.4, -2.8, 3.8, 5.6); c.fillStyle = col; c.fillRect(-4, -1, 3, 2);
+    } else if (role === 'hacker') { // dark hood, laptop glowing on the back
+      c.fillStyle = '#272c33'; c.fillRect(-9, -4.4, 5, 8.8); c.fillStyle = '#4dffd2'; c.fillRect(-8.2, -3.4, 3, 6.8);
+      c.fillStyle = '#171b20'; c.beginPath(); c.arc(-0.3, 0, 5.5, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 0.6; c.stroke();
+      c.fillStyle = '#4dffd2'; c.fillRect(3.4, -2.2, 1.6, 1.2); c.fillRect(3.4, 1, 1.6, 1.2);
+    } else if (role === 'medic') { // white cap with a red cross, medical backpack
+      c.fillStyle = '#f2f2f2'; c.fillRect(-9, -4.6, 5, 9.2); c.fillStyle = '#d32f2f'; c.fillRect(-7.2, -0.9, 1.6, 1.8); c.fillRect(-7.8, -0.3, 2.8, 0.6);
+      c.fillStyle = '#f7f7f7'; c.beginPath(); c.arc(0, 0, 5, 0, 6.3); c.fill(); c.strokeStyle = '#000'; c.lineWidth = 0.6; c.stroke();
+      c.fillStyle = '#d32f2f'; c.fillRect(-1.1, -3.1, 2.2, 6.2); c.fillRect(-3.1, -1.1, 6.2, 2.2);
+    } else { c.fillStyle = '#2a2018'; c.beginPath(); c.arc(-0.8, 0, 4.4, 1.2, 5.1); c.fill(); }
+  }
+  function drawPerson(c, e, isMe, portrait) {
     const col = COMPANIES[e.co].color, ph = e.walk || 0, st = e.moving ? Math.sin(ph) * 4 : 0;
-    c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.scale(1.7, 1.7);
+    c.save(); c.translate(e.x, e.y); c.rotate(e.a); c.scale(e.sc || 1.7, e.sc || 1.7);
     c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(2, 3, 7, 11, 0, 0, 6.3); c.fill();
     c.fillStyle = '#1d1f24'; c.beginPath(); c.ellipse(st, -3.5, 3.6, 2.4, 0, 0, 6.3); c.fill(); c.beginPath(); c.ellipse(-st, 3.5, 3.6, 2.4, 0, 0, 6.3); c.fill();
     const g = c.createLinearGradient(0, -9, 0, 9); g.addColorStop(0, col); g.addColorStop(1, '#00000088');
@@ -412,8 +550,9 @@
     c.fillStyle = '#1b1b1b'; c.fillRect(3, 2.2, 15, 2.8); c.fillRect(2, 1.5, 5, 4.2);
     c.fillStyle = '#d9a982'; c.beginPath(); c.arc(4.5, 5, 1.8, 0, 6.3); c.fill(); c.beginPath(); c.arc(4, -5, 1.8, 0, 6.3); c.fill();
     c.fillStyle = '#d9a982'; c.beginPath(); c.arc(0, 0, 4.6, 0, 6.3); c.fill();
-    c.fillStyle = '#2a2018'; c.beginPath(); c.arc(-0.8, 0, 4.4, 1.2, 5.1); c.fill();
+    drawGear(c, e.role, col);
     c.restore();
+    if (portrait) return;
     c.textAlign = 'center'; c.font = 'bold 11px Trebuchet MS'; c.lineWidth = 3; c.strokeStyle = '#000'; c.fillStyle = isMe ? '#fff' : col;
     c.strokeText(e.name || 'You', e.x, e.y - 32); c.fillText(e.name || 'You', e.x, e.y - 32);
     const hpMax = ROLES[e.role].hp;
@@ -861,6 +1000,19 @@
     }
     // HQ overlays (known only)
     for (const h of hqState) drawHQ(ctx, h[0], h[1], h[2], h[3], h[4] || 0);
+    for (const o of structs.values()) {
+      if (Math.abs(o.x - camX) > vw / 2 + 120 || Math.abs(o.y - camY) > vh / 2 + 120) continue;
+      if (o.k === 'armed') o.ta += Math.atan2(Math.sin(o.tta - o.ta), Math.cos(o.tta - o.ta)) * Math.min(1, dt * 14);
+      drawStruct(ctx, o, now);
+    }
+    updateGhost();
+    if (ghost) {
+      ctx.save(); ctx.lineWidth = 4; ctx.setLineDash([26, 22]); ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      for (const hq of ownedHqs()) { ctx.beginPath(); ctx.arc(hq.x, hq.y, Common.BUILD_RADIUS, 0, 6.3); ctx.stroke(); }
+      if (buildKind === 'armed') { ctx.strokeStyle = 'rgba(255,90,70,0.5)'; ctx.beginPath(); ctx.arc(ghost.x, ghost.y, SD.armed.range, 0, 6.3); ctx.stroke(); }
+      ctx.restore();
+      ctx.globalAlpha = 0.7; drawStruct(ctx, { k: buildKind, co: my.co, x: ghost.x, y: ghost.y, a: ghost.a, ta: ghost.a, hp: 1, max: 1 }, now, ghost.why ? 'rgba(255,40,40,1)' : 'rgba(60,255,90,1)'); ctx.globalAlpha = 1;
+    }
     // scorch marks left by explosions
     for (let i = scorch.length - 1; i >= 0; i--) {
       const m = scorch[i], age = (now - m.t) / 1000;
@@ -956,6 +1108,14 @@
   function updateHud() {
     $('stars').textContent = wanted ? '\u2605'.repeat(wanted) + '\u2606'.repeat(4 - wanted) : '';
     document.body.classList.toggle('wanted', wanted > 0);
+    for (let i = 0; i < 5; i++) if (res[i] !== resShown[i]) {
+      const el = $('res-' + RESK[i]).lastChild; el.textContent = res[i]; resShown[i] = res[i];
+      const box = el.parentNode; box.classList.add('pop'); setTimeout(() => box.classList.remove('pop'), 220);
+      document.querySelectorAll('#infraList .item').forEach((it) => {
+        it.classList.toggle('no', !canAfford(SD[it.dataset.k]));
+        it.querySelectorAll('.cost span').forEach((sp) => sp.classList.toggle('lack', res[RESK.indexOf(sp.dataset.r)] < +sp.dataset.v));
+      });
+    }
     $('hpBar').style.width = Math.max(0, Math.min(100, my.hp / unit(my).hp * 100)) + '%';
     if (banner) { const b = $('banner'); b.textContent = banner.text; b.style.color = banner.color; b.classList.toggle('hidden', performance.now() > bannerUntil); }
     else $('banner').classList.add('hidden');
@@ -991,6 +1151,10 @@
     for (const h of hqState) {
       const g = Common.hqGeom(COMPANIES[h[0]]); const [x, y] = P(g.cx, g.cy);
       mctx.fillStyle = COMPANIES[h[1]].color; mctx.fillRect(x - 4, y - 4, 8, 8); mctx.strokeStyle = '#000'; mctx.strokeRect(x - 4, y - 4, 8, 8);
+    }
+    for (const o of structs.values()) {
+      if (o.co !== my.co && !explored[Math.floor(o.y / TILE) * W + Math.floor(o.x / TILE)]) continue;
+      const [x, y] = P(o.x, o.y); mctx.fillStyle = o.k === 'mine' ? '#ffd54f' : COMPANIES[o.co].color; mctx.fillRect(x - 1.5, y - 1.5, 3, 3);
     }
     for (const p of pings) { const [x, y] = P(p.x, p.y); mctx.strokeStyle = PING_COL[p.k]; mctx.lineWidth = 2; mctx.beginPath(); mctx.arc(x, y, 5 + ((now - p.t) / 200) % 6, 0, 6.3); mctx.stroke(); }
     for (const t of tanks) { if (t[4] !== my.co || t[6]) continue; const [x, y] = P(t[1], t[2]); mctx.fillStyle = COMPANIES[t[4]].color; mctx.fillRect(x - 3, y - 2, 6, 4); mctx.strokeStyle = '#fff'; mctx.lineWidth = 1; mctx.strokeRect(x - 3, y - 2, 6, 4); }

@@ -108,6 +108,7 @@ function hitNpc(room, n, dmg, shooter) {
   panic(room, n.x, n.y);
   if (kill) {
     n.dead = true;
+    if (shooter && n.type !== TYPE.COP && room.res && room.res[shooter.co]) room.res[shooter.co].support = Math.max(0, room.res[shooter.co].support - 2); // hurting civilians costs public support
     room.fx.push([Math.round(n.x), Math.round(n.y), n.type === TYPE.PED ? 3 : 1]);
     if (n.type === TYPE.COP && shooter) room.feed(shooter.co, `${shooter.name} took down a police car!`, 'big');
   }

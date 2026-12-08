@@ -179,7 +179,7 @@
     if (tx < 0 || ty < 0 || tx >= W || ty >= H) return T.BLDG;
     return buildMap()[ty * W + tx];
   }
-  function hitsSolid(px, py, r, dead) {
+  function hitsTerrain(px, py, r, dead) {
     const D = dead || DEADG;
     const g = buildMap();
     if (px < r || py < r || px > W * TILE - r || py > H * TILE - r) return true;
@@ -197,6 +197,80 @@
       for (const i of a) { if (D && D.has(i)) continue; const b = COL.bld[i]; if (boxHit(b.bb, px, py, r) && (inRings(b.r, px, py) || nearRings(b.r, px, py, r))) return true; }
     }
     return hitsWater(px, py, r);
+  }
+
+
+  // ---------- infrastructure (player-built structures) ----------
+  // Resources every company banks: gold (from mines), chips, compute power, money, support.
+  const RES = ['gold', 'chips', 'compute', 'money', 'support'];
+  const RES_NAME = { gold: 'Gold', chips: 'Chips', compute: 'Compute Power', money: 'Money', support: 'Support' };
+  // w x h in px, centred on (x, y) and rotated by a. shots: bullets are stopped (and damage it). hp 0 = indestructible.
+  const SDEFS = {
+    wall: { name: 'Wall', w: 120, h: 26, hp: 320, cost: { money: 40 }, shots: true, blurb: 'Solid barrier. Stops cars, people and bullets.' },
+    moat: { name: 'Moat', w: 120, h: 72, hp: 0, cost: { money: 60, support: 5 }, shots: false, blurb: 'Water trench. Nothing crosses it, but bullets fly over.' },
+    armed: { name: 'Armed wall', w: 120, h: 30, hp: 380, cost: { money: 80, gold: 25, chips: 15, compute: 20 }, shots: true, range: 760, dmg: 12, rate: 0.5, blurb: 'A wall with an automatic gun that shoots enemy players.' },
+    mine: { name: 'Mine', w: 92, h: 92, hp: 220, cost: { money: 100, chips: 5 }, shots: true, gold: 2.5, max: 6, blurb: 'Produces gold for your company (2.5/s).' },
+  };
+  const SORDER = ['wall', 'moat', 'armed', 'mine'];
+  const BUILD_RADIUS = 1900, MAX_STRUCTS = 60;
+  let SLIST = [];
+  const setStructs = (l) => { SLIST = l; };
+  function rectCircle(s, x, y, r) {
+    const D = SDEFS[s.k], dx = x - s.x, dy = y - s.y, c = Math.cos(s.a), sn = Math.sin(s.a);
+    const lx = dx * c + dy * sn, ly = -dx * sn + dy * c, hx = D.w / 2, hy = D.h / 2;
+    const qx = Math.max(-hx, Math.min(hx, lx)) - lx, qy = Math.max(-hy, Math.min(hy, ly)) - ly;
+    return qx * qx + qy * qy < r * r;
+  }
+  // first structure touching the circle. shotCo given = a bullet of that company: passes own structures and moats.
+  function structHit(list, x, y, r, shotCo) {
+    for (const s of list) {
+      const D = SDEFS[s.k];
+      if (shotCo !== undefined && (!D.shots || s.co === shotCo)) continue;
+      const rr = Math.hypot(D.w, D.h) / 2 + r;
+      if ((x - s.x) ** 2 + (y - s.y) ** 2 > rr * rr) continue;
+      if (rectCircle(s, x, y, r)) return s;
+    }
+    return null;
+  }
+  function hitsSolid(px, py, r, dead, shotCo) {
+    if (shotCo === undefined && SLIST.length && structHit(SLIST, px, py, r)) return true;
+    return hitsTerrain(px, py, r, dead);
+  }
+  function corners(k, x, y, a, shrink) {
+    const D = SDEFS[k], hx = D.w / 2 - shrink, hy = D.h / 2 - shrink, c = Math.cos(a), s = Math.sin(a);
+    return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([u, v]) => [x + u * c - v * s, y + u * s + v * c]);
+  }
+  function satOverlap(A, B) {
+    for (const P of [A, B]) for (let i = 0; i < 4; i++) {
+      const p = P[i], q = P[(i + 1) % 4], nx = p[1] - q[1], ny = q[0] - p[0];
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      for (const v of A) { const d = v[0] * nx + v[1] * ny; if (d < a0) a0 = d; if (d > a1) a1 = d; }
+      for (const v of B) { const d = v[0] * nx + v[1] * ny; if (d < b0) b0 = d; if (d > b1) b1 = d; }
+      if (a1 <= b0 || b1 <= a0) return false;
+    }
+    return true;
+  }
+  // '' when a structure can be built here, else the reason. env: { list, hqs: [{x, y}] of HQs the builder owns, dead }
+  function canPlace(k, x, y, a, co, env) {
+    const D = SDEFS[k];
+    if (!D) return 'Unknown structure';
+    if (!env.hqs.some((h) => (h.x - x) ** 2 + (h.y - y) ** 2 < BUILD_RADIUS * BUILD_RADIUS)) return 'Too far from your HQ';
+    let mine = 0, own = 0;
+    for (const s of env.list) if (s.co === co) { own++; if (s.k === k) mine++; }
+    if (own >= MAX_STRUCTS) return 'Structure limit reached';
+    if (D.max && mine >= D.max) return `${D.name} limit reached (${D.max})`;
+    const n = Math.ceil(D.w / 30), rad = Math.min(D.w, D.h) / 2 * 0.8, c = Math.cos(a), sn = Math.sin(a);
+    for (let i = 0; i <= n; i++) {
+      const t = (i / n - 0.5) * (D.w - rad), px = x + c * t, py = y + sn * t;
+      if (hitsTerrain(px, py, rad, env.dead)) return 'Blocked by buildings or water';
+    }
+    const A = corners(k, x, y, a, 2);
+    for (const s of env.list) {
+      const E = SDEFS[s.k], rr = (Math.hypot(D.w, D.h) + Math.hypot(E.w, E.h)) / 2;
+      if ((s.x - x) ** 2 + (s.y - y) ** 2 > rr * rr) continue;
+      if (satOverlap(A, corners(s.k, s.x, s.y, s.a, 2))) return 'Blocked by another structure';
+    }
+    return '';
   }
 
   // c: {x,y,a,v}; inp: {th,st} each in [-1,1]
@@ -229,7 +303,7 @@
 
   const SCALE = 1.45; // cars are drawn this much bigger than their base len/wid
   const FOOT = { r: 7, max: 135, vis: 0.7 };
-  const API = { SCALE, FOOT, TILE, W, H, T, COMPANIES, ROLES, VEHICLES, unitOf, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, stepCar, hqGeom, inRect, packBits, unpackBits };
+  const API = { SCALE, FOOT, TILE, W, H, T, COMPANIES, ROLES, VEHICLES, unitOf, LANDMARKS, MAX_TEAM, CAPTURE_RADIUS, ROAD_PX, SPAWN_RADIUS, treesOfTile, buildingAt, buildingsNear, bldBox, bldCount, setDead, hash, loadMap, buildMap, tileAt, hitsSolid, hitsTerrain, RES, RES_NAME, SDEFS, SORDER, BUILD_RADIUS, MAX_STRUCTS, setStructs, structHit, rectCircle, canPlace, stepCar, hqGeom, inRect, packBits, unpackBits };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Common = API;
 })(typeof self !== 'undefined' ? self : this);
